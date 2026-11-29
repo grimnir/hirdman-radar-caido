@@ -6,7 +6,9 @@ import {
   newSinceLastCheck,
   previous,
   ResultStore,
+  rowsToJson,
 } from "../../src/index";
+import { load } from "../support/project-load";
 import {
   finding,
   check as hostCheck,
@@ -107,11 +109,56 @@ describe("whole domain records", () => {
     expect(changeText(again)).toBe("Infostealer +4");
   });
 
-  // not ported: theMarkSurvivesTheProjectBlockAndIsWrittenOnlyWhenSet, rowsSavedWithoutTheFieldLoadAsHostCounts and
-  // aWholeDomainFlagOfAnotherShapeLoadsAsFalseAndKeepsTheRow: they read and write the project block (ResultsJson), Task 7.
+  it("theMarkSurvivesTheProjectBlockAndIsWrittenOnlyWhenSet", () => {
+    const s = new ResultStore();
+    s.apply("example.com", root(12000), T1);
+    s.apply(
+      "example.com",
+      check({
+        root: false,
+        domain: "a.example.com",
+        dbEmailCount: 5,
+        hcChecked: true,
+      }),
+      T1,
+    );
+    const json = rowsToJson(s.all(), new Map(), new Map());
+    expect(json.split('"whole_domain"').length - 1, json).toBe(1);
+    const { store: back, errors } = load(json);
+    expect(errors).toEqual([]);
+    expect(back.host("example.com")!.wholeDomain).toBe(true);
+    expect(back.host("a.example.com")!.wholeDomain).toBe(false);
+    // The comparison basis survives too.
+    s.apply("example.com", hostOnly(150), T2);
+    const again = load(rowsToJson(s.all(), new Map(), new Map()));
+    expect(changeText(again.store.host("example.com")!)).toBe("");
+  });
+
+  it("rowsSavedWithoutTheFieldLoadAsHostCounts", () => {
+    const old =
+      '{"v":3,"header":{},"texts":[],"hosts":[{"host":"example.com","domain":"example.com",' +
+      '"status":"CLEAN","stealer":0,"work":0,"personal":0,"db_records":0,"findings":[],' +
+      '"sources":[]}]}';
+    const { store } = load(old);
+    expect(store.host("example.com")!.wholeDomain).toBe(false);
+  });
 
   it("aPreviousWithoutTheMethodIsHostCounts", () => {
     expect(previous(1, 2, 3, 4, T1).wholeDomain).toBe(false);
     expect(hostCheck("a.example.com", true, 0).root).toBe(false);
+  });
+
+  it("aWholeDomainFlagOfAnotherShapeLoadsAsFalseAndKeepsTheRow", () => {
+    for (const bad of ['"yes"', "1", "[true]", '{"a":1}', "null"]) {
+      const json =
+        '{"v":3,"header":{},"texts":[],"hosts":[{"host":"example.com","domain":"example.com",' +
+        `"status":"CLEAN","whole_domain":${bad},"previous":{"checked_at":"2026-11-10T08:00:00Z",` +
+        `"whole_domain":${bad}}}]}`;
+      const { store, errors } = load(json);
+      const r = store.host("example.com")!;
+      expect(r.wholeDomain, bad).toBe(false);
+      expect(r.previous!.wholeDomain, bad).toBe(false);
+      expect(errors, bad).toEqual([]);
+    }
   });
 });

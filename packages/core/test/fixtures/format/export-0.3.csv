@@ -1,0 +1,7 @@
+host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,latest_breach,checked_at,breach_sources,findings,login_page,change,type,triage,start_here,login_kind
+vpn.example.com,example.com,Checked (leaks found),High,in,12,3,1,40,2024-03,2026-11-18T09:30:00Z,Stealer Logs: 12 (2024-03); Collection One: 3; Forum Dump: 1 (2019),Infostealer records linked to host (high); Work accounts found in breaches (high),FortiGate SSL VPN at /remote/login,"Infostealer +2, Host logins -1, DB records +5",3,in_progress,P1,fortigate_vpn
+www.example.com,example.com,Checked (nothing found),,in,0,0,0,0,,2026-11-18T09:30:00Z,,,Password form at /login,,0,new,P3,password_form
+mail.example.com,example.com,Checked (leaks found),Medium,out,0,0,4,9,2023-11-02,2026-11-18T09:30:00Z,Stealer Logs: 4 (2023-11-02),Credentials for host found in breaches (medium),Okta sign-in at /portal/,new,3,ignored,P2,okta
+old.example.com,example.com,Check failed,,out,,,,,,2026-11-18T09:30:00Z,,,,,,new,P4,
+new.example.com,example.com,Not checked yet,,out,,,,,,,,,,,2,new,P4,
+example.com,example.com,Checked (leaks found),Low,out,0,0,0,11850,,2026-11-18T09:30:00Z,,Breached database records mention host (low),,DB records +850,,new,P4,

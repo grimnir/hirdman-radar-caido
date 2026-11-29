@@ -197,4 +197,14 @@ export {
   type ResultStoreOptions,
   type Unsubscribe,
 } from "./model/result-store";
+export {
+  MAX_CHARS,
+  MAX_STRING,
+  type ProjectBlock,
+  type ReadOptions,
+  rowFromJson,
+  rowsFromJson,
+  rowsToJson,
+  rowToJson,
+} from "./model/results-json";
 export { baseDomain, parentDomains } from "./view/parent-domains";

@@ -1,0 +1,135 @@
+{
+  "tool": "Hirdman Radar",
+  "version": "0.1.0",
+  "exported_at": "2026-11-20T12:00:00Z",
+  "domain": "example.com",
+  "report_url": "https://scan.example.com/?domain=example.com",
+  "note": "Counts only: no accounts, passwords, raw records or dumps.",
+  "hosts": [
+    {
+      "host": "vpn.example.com",
+      "domain": "example.com",
+      "status": "Checked (leaks found)",
+      "risk": "High",
+      "in_scope": true,
+      "stealer": 12,
+      "work_accounts": 3,
+      "personal_accounts": 1,
+      "db_records": 40,
+      "latest_breach": "2024-03",
+      "login_page": {
+        "type": "FortiGate SSL VPN",
+        "path": "/remote/login"
+      },
+      "breach_sources": [
+        {
+          "name": "Stealer Logs",
+          "date": "2024-03",
+          "count": 12
+        },
+        {
+          "name": "Collection One",
+          "date": null,
+          "count": 3
+        },
+        {
+          "name": "Forum Dump",
+          "date": "2019",
+          "count": 1
+        }
+      ],
+      "checked_at": "2026-11-18T09:30:00Z",
+      "findings": [
+        {
+          "name": "Infostealer records linked to host",
+          "severity": "high",
+          "confidence": "firm"
+        },
+        {
+          "name": "Work accounts found in breaches",
+          "severity": "high",
+          "confidence": "firm"
+        }
+      ]
+    },
+    {
+      "host": "www.example.com",
+      "domain": "example.com",
+      "status": "Checked (nothing found)",
+      "risk": null,
+      "in_scope": true,
+      "stealer": 0,
+      "work_accounts": 0,
+      "personal_accounts": 0,
+      "db_records": 0,
+      "latest_breach": null,
+      "login_page": {
+        "type": "Password form",
+        "path": "/login"
+      },
+      "breach_sources": [],
+      "checked_at": "2026-11-18T09:30:00Z",
+      "findings": []
+    },
+    {
+      "host": "mail.example.com",
+      "domain": "example.com",
+      "status": "Checked (leaks found)",
+      "risk": "Medium",
+      "in_scope": false,
+      "stealer": 0,
+      "work_accounts": 0,
+      "personal_accounts": 4,
+      "db_records": 9,
+      "latest_breach": "2023-11-02",
+      "login_page": null,
+      "breach_sources": [
+        {
+          "name": "Stealer Logs",
+          "date": "2023-11-02",
+          "count": 4
+        }
+      ],
+      "checked_at": "2026-11-18T09:30:00Z",
+      "findings": [
+        {
+          "name": "Credentials for host found in breaches",
+          "severity": "medium",
+          "confidence": "firm"
+        }
+      ]
+    },
+    {
+      "host": "old.example.com",
+      "domain": "example.com",
+      "status": "Check failed",
+      "risk": null,
+      "in_scope": false,
+      "stealer": null,
+      "work_accounts": null,
+      "personal_accounts": null,
+      "db_records": null,
+      "latest_breach": null,
+      "login_page": null,
+      "breach_sources": null,
+      "checked_at": "2026-11-18T09:30:00Z",
+      "findings": []
+    },
+    {
+      "host": "new.example.com",
+      "domain": "example.com",
+      "status": "Not checked yet",
+      "risk": null,
+      "in_scope": false,
+      "stealer": null,
+      "work_accounts": null,
+      "personal_accounts": null,
+      "db_records": null,
+      "latest_breach": null,
+      "login_page": null,
+      "breach_sources": null,
+      "checked_at": null,
+      "findings": []
+    }
+  ]
+}

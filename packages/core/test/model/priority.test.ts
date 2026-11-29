@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   hostWithoutCounts,
   ResultStore,
+  rowsToJson,
   typeLabel,
   withPriority,
 } from "../../src/index";
+import { load } from "../support/project-load";
 import { check, finding, T1 } from "../support/store-samples";
 
 describe("priority", () => {
@@ -99,6 +101,34 @@ describe("priority", () => {
     expect(failed.priority).toBe(3);
   });
 
-  // not ported: thePriorityIsSavedInTheProjectBlockAndOldRowsLoadWithoutIt and aSavedPriorityOutOfRangeLoadsAsNone:
-  // they read and write the project block (ResultsJson), Task 7. The range itself is held by theLabelsAreTheFourTypes.
+  it("thePriorityIsSavedInTheProjectBlockAndOldRowsLoadWithoutIt", () => {
+    const s = new ResultStore();
+    s.found(
+      "example.com",
+      ["vpn.example.com", "x.example.com"],
+      new Map([["vpn.example.com", 3]]),
+    );
+    s.apply("example.com", check("mail.example.com", true, 0), T1);
+    s.found(
+      "example.com",
+      ["mail.example.com"],
+      new Map([["mail.example.com", 2]]),
+    );
+    const json = rowsToJson(s.all(), new Map(), new Map());
+    expect(json.split('"priority"').length - 1, json).toBe(2);
+    const { store: back, errors } = load(json);
+    expect(errors).toEqual([]);
+    expect(back.host("vpn.example.com")!.priority).toBe(3);
+    expect(back.host("x.example.com")!.priority).toBeUndefined();
+    expect(back.host("mail.example.com")!.priority).toBe(2);
+    expect(back.all()).toEqual(s.all());
+  });
+
+  it("aSavedPriorityOutOfRangeLoadsAsNone", () => {
+    const json =
+      '{"v":3,"header":{},"texts":[],"hosts":[{"host":"a.example.com","domain":"example.com",' +
+      '"status":"FOUND","priority":9,"findings":[],"sources":[]}]}';
+    const { store } = load(json);
+    expect(store.host("a.example.com")!.priority).toBeUndefined();
+  });
 });

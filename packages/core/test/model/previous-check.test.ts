@@ -8,8 +8,10 @@ import {
   PREVIOUS_FIRST,
   previousIsFirst,
   ResultStore,
+  rowsToJson,
   withPrevious,
 } from "../../src/index";
+import { load, NOW } from "../support/project-load";
 import {
   counts,
   failed,
@@ -135,6 +137,46 @@ describe("previous check", () => {
     expect(previous(-1, -2, -3, -4, T1)).toEqual(previous(0, 0, 0, 0, T1));
   });
 
-  // not ported: savedPreviousCountsLoadAndOldRowsLoadWithout and forgedPreviousCountsAreCheckedOnLoad: they read and
-  // write the project block (ResultsJson), Task 7.
+  it("savedPreviousCountsLoadAndOldRowsLoadWithout", () => {
+    const s = new ResultStore();
+    s.apply("example.com", counts("a.example.com", 3, 0, 0, 0), T1);
+    s.apply("example.com", counts("a.example.com", 4, 0, 0, 0), T2);
+    s.apply("example.com", counts("b.example.com", 1, 0, 0, 0), T2);
+    s.apply("example.com", failed("c.example.com"), T2);
+    const { store: back, errors } = load(
+      rowsToJson(s.all(), new Map(), new Map()),
+    );
+    expect(back.all()).toEqual(s.all());
+    expect(errors).toEqual([]);
+
+    const old =
+      '{"v":2,"texts":[],"hosts":[{"host":"a.example.com","domain":"example.com","status":"CLEAN","stealer":0,"work":0,' +
+      '"personal":0,"db_records":0,"findings":[],"checked_at":"2026-11-17T10:00:00Z","sources":[]}]}';
+    const loaded = load(old);
+    const r = loaded.store.host("a.example.com")!;
+    expect(r.previous).toBeUndefined();
+    expect(changeText(r)).toBe("");
+    expect(loaded.errors).toEqual([]);
+  });
+
+  it("forgedPreviousCountsAreCheckedOnLoad", () => {
+    const forged =
+      '{"v":2,"texts":[],"hosts":[{"host":"a.example.com","domain":"example.com","status":"CLEAN","stealer":0,"work":0,' +
+      '"personal":0,"db_records":0,"findings":[],"checked_at":"2026-11-17T10:00:00Z","sources":[],' +
+      '"previous":{"stealer":-4,"work":2,"personal":0,"db_records":0,"checked_at":"3026-01-01T00:00:00Z"}},' +
+      '{"host":"b.example.com","domain":"example.com","status":"FOUND","stealer":0,"work":0,"personal":0,"db_records":0,' +
+      '"findings":[],"sources":[],"previous":{"stealer":4,"work":0,"personal":0,"db_records":0,"checked_at":null}}]}';
+    const { store: s, errors } = load(forged);
+    const a = s.host("a.example.com")!.previous!;
+    expect(
+      [a.stealer, a.work, a.personal, a.dbRecords],
+      "a negative count is 0",
+    ).toEqual([0, 2, 0, 0]);
+    expect(a.checkedAt, "a time ahead of now is now").toBe(NOW);
+    expect(
+      s.host("b.example.com")!.previous,
+      "a host never checked has no previous check",
+    ).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
 });
