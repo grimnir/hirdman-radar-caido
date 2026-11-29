@@ -354,14 +354,33 @@ describe("radar client", () => {
     ).toHaveLength(MAX_SUBDOMAINS);
   });
 
-  it("a request the transport altered is blocked", async () => {
-    const why =
-      "Caido added credentials to the radar request (Cookie). Exclude the radar server from session handling rules.";
-    server.fail("altered", why);
-    const e = await fails(() => client.meta());
-    expect(e.blocked).toBe(true);
-    expect(e.message).toBe(why);
-    expect((await fails(() => client.poll("bad id", 0))).blocked).toBe(false);
+  it.each([
+    [
+      "altered",
+      "altered",
+      "Caido added credentials to the radar request (Cookie).",
+    ],
+    ["blocked-private", "private", "Private project: nothing was sent."],
+    [
+      "blocked-host",
+      "host",
+      "The radar server is not on the allowed host list.",
+    ],
+  ] as const)(
+    "a %s transport failure is blocked, not unreachable",
+    async (failure, by, why) => {
+      server.fail(failure, why);
+      const e = await fails(() => client.meta());
+      expect(e.blocked).toBe(true);
+      expect(e.blockedBy).toBe(by);
+      expect(e.kind).not.toBe("unreachable");
+      expect(e.message).toBe(why);
+    },
+  );
+
+  it("a request the plugin did not stop is not blocked", async () => {
+    const e = await fails(() => client.poll("bad id", 0));
+    expect([e.blocked, e.blockedBy]).toEqual([false, undefined]);
   });
 
   it("asks for gzip and sends no key", async () => {

@@ -4,6 +4,9 @@ import { oneLine } from "./text";
 /** Error bodies above this size are not searched for a message. */
 const MAX_ERROR_BODY = 64 * 1024;
 
+/** Why the plugin stopped a request itself. */
+export type BlockedBy = "altered" | "private" | "host";
+
 export type ApiExceptionKind = "unreachable" | "http" | "malformed";
 
 /** A failed call to the radar server: no answer, an HTTP error status, or an unreadable answer. */
@@ -19,6 +22,8 @@ export class ApiException extends Error {
     message: string,
     /** The plugin stopped the request itself; sending it again would not help. */
     readonly blocked: boolean,
+    /** Set when `blocked` is true: which rule stopped the request. */
+    readonly blockedBy: BlockedBy | undefined,
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -33,6 +38,7 @@ export class ApiException extends Error {
       undefined,
       `No answer from the server: ${reason}`,
       false,
+      undefined,
       {
         cause,
       },
@@ -48,6 +54,7 @@ export class ApiException extends Error {
       msg,
       `HTTP ${r.status}${msg === undefined ? "" : `: ${msg}`}`,
       false,
+      undefined,
     );
   }
 
@@ -59,6 +66,7 @@ export class ApiException extends Error {
       undefined,
       oneLine(`Unexpected answer: ${why}`),
       false,
+      undefined,
       {
         cause,
       },
@@ -66,8 +74,16 @@ export class ApiException extends Error {
   }
 
   /** The plugin stopped the request itself; counts as an unusable answer. */
-  static blocked(reason: string): ApiException {
-    return new ApiException("malformed", 0, undefined, undefined, reason, true);
+  static blocked(reason: string, by: BlockedBy): ApiException {
+    return new ApiException(
+      "malformed",
+      0,
+      undefined,
+      undefined,
+      reason,
+      true,
+      by,
+    );
   }
 }
 

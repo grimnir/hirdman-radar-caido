@@ -90,7 +90,7 @@ it("api exceptions keep kind, status, retry-after and the blocked flag", () => {
     "No answer from the server: refused",
   );
   expect(ApiException.malformed("a\nb").message).toBe("Unexpected answer: a b");
-  const b = ApiException.blocked("stopped");
+  const b = ApiException.blocked("stopped", "host");
   expect([b.kind, b.blocked, b.message]).toEqual([
     "malformed",
     true,

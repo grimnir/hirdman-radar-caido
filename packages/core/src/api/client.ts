@@ -138,9 +138,11 @@ export function radarClient(o: RadarClientOptions): Radar {
         case "unreadable":
           throw ApiException.malformed(e.message);
         case "altered":
+          throw ApiException.blocked(e.message, "altered");
         case "blocked-private":
+          throw ApiException.blocked(e.message, "private");
         case "blocked-host":
-          throw ApiException.blocked(e.message);
+          throw ApiException.blocked(e.message, "host");
         default:
           throw ApiException.unreachable(e.message, e);
       }

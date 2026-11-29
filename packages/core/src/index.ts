@@ -1,4 +1,8 @@
-export { ApiException, type ApiExceptionKind } from "./api/api-exception";
+export {
+  ApiException,
+  type ApiExceptionKind,
+  type BlockedBy,
+} from "./api/api-exception";
 export {
   MAX_HOSTS,
   MAX_SUBDOMAINS,
