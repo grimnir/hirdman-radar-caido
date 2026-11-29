@@ -25,8 +25,8 @@ const RATE_LIMIT_BUDGET_MS = 70 * 60_000;
 /** The server cancels a job nobody polls for 60 s, so a poll never waits longer than this. */
 const MAX_POLL_WAIT_MS = 45_000;
 /** Tries of a poll whose answer could not be read; polling again with the same cursor loses nothing. */
-const MALFORMED_POLL_ATTEMPTS = 3;
-const MALFORMED = "Unexpected answer from the server";
+export const MALFORMED_POLL_ATTEMPTS = 3;
+export const MALFORMED = "Unexpected answer from the server";
 
 const BACKOFF_SECONDS = [2, 4, 8, 16, 30] as const;
 

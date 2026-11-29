@@ -221,3 +221,9 @@ export {
   type RetryWait,
 } from "./jobs/retry-policy";
 export * as StatusText from "./jobs/status-text";
+export {
+  deleteQuietly,
+  JobRunner,
+  type RunnerDeps,
+  type RunOptions,
+} from "./jobs/runner";
