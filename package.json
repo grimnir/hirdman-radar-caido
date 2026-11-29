@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "lint": "eslint ./packages/**/src --fix",
+    "lint": "eslint \"./packages/*/{src,test}/**/*.{ts,vue}\"",
+    "lint:fix": "eslint \"./packages/*/{src,test}/**/*.{ts,vue}\" --fix",
     "knip": "knip",
     "build:shared": "pnpm --filter shared build",
     "build": "pnpm build:shared && caido-dev build",
