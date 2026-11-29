@@ -210,18 +210,23 @@ export class Job {
   }
 
   /**
-   * Waits `ms` by the clock, looking at it every ten seconds: the wall clock goes on while the machine sleeps, so
-   * after a sleep the wait ends. Resolves early on `wake` or when the job is cancelled; never rejects.
+   * Waits `ms` by the sleeps' own time or by the wall clock, whichever ends first. Sleeps stand still while the
+   * machine sleeps, so after a sleep the wall clock ends the wait; a wall clock set back does not make it longer,
+   * because the time actually slept is counted too. The wall clock is looked at every ten seconds. Resolves early on
+   * `wake` or when the job is cancelled; never rejects.
    */
   async pause(ms: number): Promise<void> {
     const end = this.clock.now() + ms;
+    let slept = 0;
     while (!this.wakeRequested && !this.signal.aborted) {
-      const left = end - this.clock.now();
+      const left = Math.min(ms - slept, end - this.clock.now());
       if (left <= 0) break;
       const step = new AbortController();
       this.wakePause = () => step.abort();
+      const chunk = Math.min(left, CLOCK_CHECK_MS);
       try {
-        await this.clock.sleep(Math.min(left, CLOCK_CHECK_MS), step.signal);
+        await this.clock.sleep(chunk, step.signal);
+        slept += chunk;
       } catch (e) {
         if (!isAbortError(e)) throw e;
       } finally {

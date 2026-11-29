@@ -58,8 +58,54 @@ it("a pause ends when the wall clock passes its end", async () => {
   expect(ended).toBe(true);
 });
 
-// not ported: aPauseEndsWhenTheMonotonicClockPassesItsEnd checks the second, monotonic clock Java used besides the
-// wall clock; there is one Clock here, and the test below covers a short pause on it.
+it("a pause ends when the monotonic time passes its end", async () => {
+  // A wall clock set back must not make the wait longer.
+  const clock = new TestClock(START);
+  const j = job("CHECK_HOSTS", () => undefined, clock, ["a.example.com"]);
+  let ended = false;
+  const p = j.pause(100).then(() => {
+    ended = true;
+  });
+  clock.jump(-60 * 60_000);
+  await clock.advance(99);
+  expect(ended).toBe(false);
+  await clock.advance(1);
+  await p;
+  expect(ended).toBe(true);
+});
+
+it("a pause ends after the wall clock jumps past its end", async () => {
+  // The machine slept: the monotonic time stood still, the wall clock went on.
+  const clock = new TestClock(START);
+  const j = job("CHECK_HOSTS", () => undefined, clock, ["a.example.com"]);
+  let ended = false;
+  const p = j.pause(60 * 60_000).then(() => {
+    ended = true;
+  });
+  await clock.advance(10_000);
+  expect(ended).toBe(false);
+  clock.jump(61 * 60_000);
+  await clock.advance(10_000);
+  await p;
+  expect(ended).toBe(true);
+});
+
+it("a pause is not made longer by a wall clock set back", async () => {
+  const clock = new TestClock(START);
+  const j = job("CHECK_HOSTS", () => undefined, clock, ["a.example.com"]);
+  let ended = false;
+  const p = j.pause(60_000).then(() => {
+    ended = true;
+  });
+  await clock.advance(10_000);
+  clock.jump(-10 * 60_000);
+  await clock.advance(49_000);
+  expect(ended).toBe(false);
+  await clock.advance(1_000);
+  await p;
+  expect(ended).toBe(true);
+});
+
 it("a short pause ends when its time has passed", async () => {
   const clock = new TestClock(START);
   const j = job("CHECK_HOSTS", () => undefined, clock, ["a.example.com"]);
