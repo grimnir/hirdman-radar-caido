@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.local.md
+local/
+.env*
+*.pem
+*.key
+coverage/
+.playwright-mcp/
+.superpowers/
+.DS_Store
