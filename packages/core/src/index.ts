@@ -208,3 +208,16 @@ export {
   rowToJson,
 } from "./model/results-json";
 export { baseDomain, parentDomains } from "./view/parent-domains";
+export { type Clock, isAbortError, realClock } from "./jobs/clock";
+export { Job, type JobInit, type ServerJob } from "./jobs/job";
+export { JOB_KINDS, type JobKind, jobKindLabel } from "./jobs/job-kind";
+export { JOB_STATES, type JobState, jobStateFinished } from "./jobs/job-state";
+export { MetaGate } from "./jobs/meta-gate";
+export {
+  decideRetry,
+  type Fail,
+  type Retry,
+  type RetryDecision,
+  type RetryWait,
+} from "./jobs/retry-policy";
+export * as StatusText from "./jobs/status-text";
