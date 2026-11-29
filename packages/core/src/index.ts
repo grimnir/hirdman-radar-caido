@@ -155,3 +155,45 @@ export {
   triageStatusLabel,
   type TriageStatus,
 } from "./model/triage";
+export {
+  attackBand,
+  type AttackBand,
+  attackPoints,
+  attackRank,
+  attackReasons,
+  BREACH_UNKNOWN,
+  breachDay,
+  cutoffDay,
+  isRecentBreach,
+  RECENT_MONTHS,
+  topPriority,
+} from "./model/attack-order";
+export {
+  type DomainCard,
+  domainCard,
+  domainCardIsEmpty,
+  domainCardLine,
+  domainCardOf,
+  domainCardsEqual,
+  type DomainCardInput,
+} from "./model/domain-card";
+export {
+  DOMAIN_HISTORY_EMPTY,
+  type DomainHistory,
+  domainHistory,
+  type HistoryEntry,
+  historyEntry,
+  historyEntryOf,
+  historyIsEmpty,
+  historyThen,
+  historyTrend,
+  historyWith,
+  MAX_HISTORY,
+} from "./model/domain-history";
+export {
+  MAX_ROWS,
+  type Merged,
+  ResultStore,
+  type Unsubscribe,
+} from "./model/result-store";
+export { baseDomain, parentDomains } from "./view/parent-domains";

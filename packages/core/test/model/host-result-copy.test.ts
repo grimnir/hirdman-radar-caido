@@ -2,15 +2,19 @@ import { expect, it } from "vitest";
 
 import {
   breachSource,
+  changeText,
+  check as checkOf,
   finding,
   type HostResult,
   hostResult,
   previous,
+  ResultStore,
   withLogin,
   withPrevious,
   withPriority,
   withTriage,
 } from "../../src/index";
+import { finding as finding_ } from "../support/store-samples";
 
 const T = Date.parse("2026-11-17T10:00:00Z");
 
@@ -84,5 +88,48 @@ it("each with helper changes only its own field", () => {
   });
 });
 
-// not ported: aRootWithALoginPageKeepsItsMarkThroughScansAndNotes, aNotedLoginKeepsThePriority: they exercise
-// ResultStore, which a later task ports.
+it("aRootWithALoginPageKeepsItsMarkThroughScansAndNotes", () => {
+  const s = new ResultStore();
+  const scan = (db: number, rootCheck: boolean, at: number, unit = 0) =>
+    s.apply(
+      "example.com",
+      checkOf({
+        root: rootCheck,
+        domain: "example.com",
+        dbEmailCount: db,
+        hcChecked: true,
+        findings: [finding_("breached_db_records", "low")],
+      }),
+      at + unit,
+    )!;
+  scan(11850, true, T);
+  s.noteLogin("example.com", {
+    kind: "PASSWORD_FORM",
+    label: "Password form",
+    path: "/login",
+  });
+  expect(s.host("example.com")!.wholeDomain).toBe(true);
+  // A second domain scan, then a host check of the same name.
+  scan(11900, true, T, 60_000);
+  const scanned = s.host("example.com")!;
+  expect(scanned.wholeDomain).toBe(true);
+  expect(changeText(scanned)).toBe("DB records +50");
+  const host = scan(150, false, T, 120_000);
+  expect(host.wholeDomain).toBe(false);
+  expect(changeText(host)).toBe("");
+});
+
+it("aNotedLoginKeepsThePriority", () => {
+  const s = new ResultStore();
+  s.found(
+    "example.com",
+    ["vpn.example.com"],
+    new Map([["vpn.example.com", 3]]),
+  );
+  s.noteLogin("vpn.example.com", {
+    kind: "PASSWORD_FORM",
+    label: "Password form",
+    path: "/login",
+  });
+  expect(s.host("vpn.example.com")!.priority).toBe(3);
+});
