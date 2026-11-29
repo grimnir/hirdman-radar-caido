@@ -228,3 +228,23 @@ export {
   type RunnerDeps,
   type RunOptions,
 } from "./jobs/runner";
+export {
+  describe,
+  type DescriptionParts,
+  escapeMarkdown,
+  findingDescription,
+  htmlText,
+  type HtmlTextOptions,
+  MAX_DETAIL_CHARS,
+  plainText,
+  severityWord,
+} from "./issues/finding-text";
+export {
+  type FindingOptions,
+  LOGIN_KIND,
+  type PlannedFinding,
+  planFindings,
+  planLoginFinding,
+  siteHost,
+  siteUrl,
+} from "./issues/planner";
