@@ -5,6 +5,10 @@ import { jobStateFinished } from "./job-state";
 import { JobRunner } from "./runner";
 import * as StatusText from "./status-text";
 
+function describe(e: unknown): string {
+  return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+}
+
 /** Which lane runs a job. */
 type Lane = "HOSTS" | "SUBDOMAINS";
 
@@ -106,18 +110,16 @@ export class JobQueue {
   }
 
   /**
-   * Stops a waiting or running job; the server job, if any, is deleted in the background. The run itself lets go of
-   * `job.serverJob` and reports it not running when it unwinds, which it does at once after the cancel.
+   * Stops a waiting or running job. The server job, if any, is deleted in the background and counts as running until
+   * that delete has settled.
    */
   cancel(job: Job): void {
     if (!job.markCancelled(true)) return;
     // Read after markCancelled: a run that sets it later sees the cancel and deletes it itself.
-    const live = job.serverJob;
-    if (live !== undefined) {
-      void this.runner.deleteCancelled(
-        job.projectId,
-        live,
-        JobQueue.CANCEL_DELETE_TIMEOUT_MS,
+    if (job.serverJob !== undefined) {
+      this.background(
+        this.runner.deleteCancelled(job, JobQueue.CANCEL_DELETE_TIMEOUT_MS),
+        "the server job could not be deleted",
       );
     }
   }
@@ -162,30 +164,48 @@ export class JobQueue {
     for (const j of all) j.markCancelled(false);
     this.wake();
     // Only jobs with hosts make server jobs, and one runs at a time; a subdomain search has none.
-    const deletes = running.flatMap((j) => {
-      const live = j.serverJob;
-      return live === undefined
-        ? []
-        : [
-            this.runner.deleteCancelled(
-              j.projectId,
-              live,
-              JobQueue.SHUTDOWN_BUDGET_MS,
-            ),
-          ];
-    });
+    const deletes = running
+      .filter((j) => j.serverJob !== undefined)
+      .map((j) =>
+        this.background(
+          this.runner.deleteCancelled(j, JobQueue.SHUTDOWN_BUDGET_MS),
+          "the server job could not be deleted",
+        ),
+      );
     this.stopping = this.stopped(deletes);
     return this.stopping;
   }
 
+  /** Never rejects: the worker and the deletes are waited for as settled, and the budget's sleep is always ended. */
   private async stopped(deletes: Promise<void>[]): Promise<void> {
     const budget = new AbortController();
-    const end = this.clock
-      .sleep(JobQueue.SHUTDOWN_BUDGET_MS, budget.signal)
-      .catch(() => undefined);
-    // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
-    await Promise.race([Promise.all([this.worker, ...deletes]), end]);
-    budget.abort();
+    try {
+      const end = this.clock
+        .sleep(JobQueue.SHUTDOWN_BUDGET_MS, budget.signal)
+        .catch(() => undefined);
+      // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
+      const settled = Promise.allSettled([this.worker, ...deletes]);
+      // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
+      await Promise.race([settled, end]);
+    } finally {
+      budget.abort();
+    }
+  }
+
+  /** A promise the queue does not wait for: a rejection goes to the plugin logs, never to the runtime. */
+  private background(p: Promise<void>, what: string): Promise<void> {
+    return p.catch((e: unknown) => {
+      this.runner.log(`Hirdman Radar: ${what}: ${describe(e)}`);
+    });
+  }
+
+  /** Calls code outside the queue; what it throws goes to the plugin logs, and the queue goes on. */
+  private guard(what: string, call: () => void): void {
+    try {
+      call();
+    } catch (e) {
+      this.runner.log(`Hirdman Radar: ${what}: ${describe(e)}`);
+    }
   }
 
   private job(
@@ -237,26 +257,29 @@ export class JobQueue {
     if (next === undefined) return;
     this.current.set(lane, next);
     this.showWaiting(lane).forEach((j) => this.changed(j));
-    const run = this.runOne(lane, next);
+    const run = this.background(
+      this.runOne(lane, next),
+      "the job queue failed after a job",
+    );
     this.runs.add(run);
-    // A listener that throws rejects the run: the rejection is left to the runtime to report.
     void run.finally(() => this.runs.delete(run));
   }
 
   private async runOne(lane: Lane, job: Job): Promise<void> {
-    const again = await this.run(job);
-    this.current.delete(lane);
+    let again: string[] = [];
     try {
-      const pruned = this.pruneFinished();
-      // Until the next job starts (none while paused), no job is named as the one they wait for.
-      const waiting = this.showWaiting(lane);
-      if (pruned) this.changed(job);
-      waiting.forEach((j) => this.changed(j));
-      if (again.length > 0) this.scheduleRecheck(again, job.projectId);
+      again = await this.run(job);
     } finally {
-      // Even after a listener threw, the lane takes its next job.
+      // Whatever happened, the lane is free again and takes its next job.
+      this.current.delete(lane);
       this.wake();
     }
+    const pruned = this.pruneFinished();
+    // Until the next job starts (none while paused), no job is named as the one they wait for.
+    const waiting = this.showWaiting(lane);
+    if (pruned) this.changed(job);
+    waiting.forEach((j) => this.changed(j));
+    if (again.length > 0) this.scheduleRecheck(again, job.projectId);
   }
 
   /** Whatever the run throws, the job ends and the worker goes on with the next one. */
@@ -265,11 +288,10 @@ export class JobQueue {
       return await this.runner.run(job);
     } catch (e) {
       job.update("FAILED", StatusText.failed(JobRunner.CRASHED));
-      try {
-        this.runner.crashed(job, e);
-      } catch {
-        // Logging failed too; the job is already marked failed.
-      }
+      // If logging fails too, the job is already marked failed.
+      this.guard("a failed job could not be logged", () =>
+        this.runner.crashed(job, e),
+      );
       return [];
     }
   }
@@ -335,7 +357,7 @@ export class JobQueue {
       ),
     );
     if (this.add(recheck) !== recheck) return;
-    void this.releaseWhenDue(recheck);
+    this.background(this.releaseWhenDue(recheck), "a re-check failed");
   }
 
   /**
@@ -344,7 +366,14 @@ export class JobQueue {
    * shutdown ends the wait at once, and a cancelled re-check is not released.
    */
   private async releaseWhenDue(recheck: Job): Promise<void> {
-    await recheck.pause(JobRunner.RECHECK_DELAY_MS);
+    try {
+      await recheck.pause(JobRunner.RECHECK_DELAY_MS);
+    } catch (e) {
+      // A clock that fails must not hold the re-check for good: it goes now.
+      this.runner.log(
+        `Hirdman Radar: the re-check wait failed: ${describe(e)}`,
+      );
+    }
     if (recheck.release()) {
       this.wake();
       this.showWaiting(laneOf(recheck)).forEach((j) => this.changed(j));
@@ -361,19 +390,21 @@ export class JobQueue {
     if (same !== undefined) {
       // The user asks for a check the plugin queued: it goes with the user's jobs now.
       if (!job.automatic) same.automatic = false;
-      this.runner.alreadyQueued(same);
+      this.guard("the event log failed", () => this.runner.alreadyQueued(same));
       return same;
     }
     this.list.push(job);
+    this.wake();
     const waiting = this.showWaiting(laneOf(job));
-    this.runner.queued(job);
+    this.guard("the event log failed", () => this.runner.queued(job));
     this.changed(job);
     waiting.filter((j) => j !== job).forEach((j) => this.changed(j));
-    this.wake();
     return job;
   }
 
+  /** Every report of a job goes through here: a listener that throws is logged and never stops the queue. */
   private changed(job: Job): void {
-    if (!this.closed) this.onChange(job);
+    if (this.closed) return;
+    this.guard("a Jobs list update failed", () => this.onChange(job));
   }
 }

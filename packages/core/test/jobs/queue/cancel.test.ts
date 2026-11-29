@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 
-import { JobQueue, type Radar } from "../../../src/index";
+import { ApiException, JobQueue, type Radar } from "../../../src/index";
 import {
   check,
   done,
@@ -55,9 +55,9 @@ it("cancel deletes on the server the job was created on", async () => {
   held.release();
 });
 
-it("a cancel leaves the server job to the run, which reports it not running exactly once", async () => {
-  // Caido: the queue sends the delete but neither clears job.serverJob nor reports it; the run does both when it
-  // unwinds, and the delete settling later reports nothing more.
+it("a cancel reports the server job running until its delete settles, then not running exactly once", async () => {
+  // Caido: the queue takes the server job off the run and reports it not running only once its delete is done, as
+  // every other delete does, so a reload in between still finds the id in the saved running list.
   const t = new QueueHarness();
   t.radar.deleteHang = hang(undefined);
   const held = hang(page(1, true, check("x.example.com", true), done(1, 0)));
@@ -67,18 +67,54 @@ it("a cancel leaves the server job to the run, which reports it not running exac
   await until(() => t.radar.calls.includes("poll j1 0"));
   expect(t.serverJobs).toEqual(["p1 j1 true"]);
   q.cancel(j);
-  expect(j.serverJob?.id).toBe("j1");
+  expect(j.serverJob).toBeUndefined();
   expect(t.radar.deleted).toEqual(["j1"]);
   expect(t.radar.deleteTimeouts).toEqual([JobQueue.CANCEL_DELETE_TIMEOUT_MS]);
   expect(JobQueue.CANCEL_DELETE_TIMEOUT_MS).toBe(10_000);
   await until(() => !q.busy());
-  expect(j.serverJob).toBeUndefined();
-  expect(t.serverJobs).toEqual(["p1 j1 true", "p1 j1 false"]);
+  await flush();
+  // The run has unwound; the delete still hangs, so the job still counts as running.
+  expect(t.serverJobs).toEqual(["p1 j1 true"]);
   t.radar.deleteHang.release();
   held.release();
   await flush();
   expect(t.serverJobs).toEqual(["p1 j1 true", "p1 j1 false"]);
   expect(t.radar.deleted).toEqual(["j1"]);
+});
+
+it("a cancel whose delete times out reports the server job not running exactly once", async () => {
+  const t = new QueueHarness();
+  let fail = (): void => undefined;
+  const r = t.radar;
+  t.radarFor = () => ({
+    meta: () => r.meta(),
+    subdomains: (d, rescan) => r.subdomains(d, rescan),
+    latest: (d, age) => r.latest(d, age),
+    startJob: (req) => r.startJob(req),
+    poll: (id, after) => r.poll(id, after),
+    deleteJob: (id) => {
+      r.deleted.push(id);
+      // eslint-disable-next-line compat/compat -- runs in Node
+      return new Promise<void>((_, reject) => {
+        fail = () => reject(ApiException.unreachable("timed out"));
+      });
+    },
+  });
+  const held = hang(page(1, true, check("x.example.com", true), done(1, 0)));
+  t.radar.polls.push(held);
+  const q = t.queue();
+  const j = q.submit("CHECK_HOSTS", undefined, ["x.example.com"], false, P);
+  await until(() => t.radar.calls.includes("poll j1 0"));
+  q.cancel(j);
+  await until(() => !q.busy());
+  await flush();
+  expect(t.serverJobs).toEqual(["p1 j1 true"]);
+  fail();
+  await flush();
+  expect(t.serverJobs).toEqual(["p1 j1 true", "p1 j1 false"]);
+  // A timeout is an ApiException: it is expected and not logged.
+  expect(t.errors).toEqual([]);
+  held.release();
 });
 
 it("a cancel sends no delete when the job's project is Private", async () => {

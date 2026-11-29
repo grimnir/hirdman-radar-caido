@@ -358,21 +358,39 @@ export class JobRunner {
   }
 
   /**
-   * The queue's delete of the server job of a job it cancelled, best effort. A Private project, or settings that
-   * cannot be read, send nothing. The run reports the server job not running itself when it unwinds.
+   * The queue's delete of the server job of a job it cancelled, best effort; never rejects. The job lets go of its
+   * server job at once, so the run reports nothing more, and it is reported not running once the delete has settled,
+   * as every other delete does. A Private project, or settings that cannot be read, send nothing and report it at once.
    */
-  async deleteCancelled(
-    projectId: string,
-    live: ServerJob,
-    timeoutMs: number,
-  ): Promise<void> {
-    if (this.offFor(projectId)) return;
+  async deleteCancelled(job: Job, timeoutMs: number): Promise<void> {
+    const live = job.serverJob;
+    if (live === undefined) return;
+    job.serverJob = undefined;
     try {
-      await deleteQuietly(live.radar, live.id, timeoutMs);
+      if (!this.offFor(job.projectId)) {
+        await deleteQuietly(live.radar, live.id, timeoutMs);
+      }
     } catch (e) {
-      this.d.log(
+      this.log(
         `Hirdman Radar: the server job could not be deleted: ${e instanceof Error ? e.message : String(e)}`,
       );
+    } finally {
+      try {
+        this.d.serverJob(job.projectId, live.id, false);
+      } catch (e) {
+        this.log(
+          `Hirdman Radar: the end of a server job could not be saved: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+  }
+
+  /** A line for the plugin logs from the queue; a logger that throws is ignored. */
+  log(text: string): void {
+    try {
+      this.d.log(text);
+    } catch {
+      // Nowhere left to report it.
     }
   }
 

@@ -89,8 +89,17 @@ it("await stopped waits for the workers the requests and a cancels delete", asyn
   await stopping;
   expect(ended).toBe(true);
   expect(hanging.state).toBe("CANCELLED");
+  // Both deletes still hang: both server jobs still count as running.
+  expect(t.serverJobs).toEqual(["p1 j1 true", "p1 j2 true"]);
   // not ported: Burp's "delete interrupted"; a Caido request runs to its own timeout, the queue no longer waits.
   t.radar.deleteHang.release();
+  await flush();
+  expect(t.serverJobs).toEqual([
+    "p1 j1 true",
+    "p1 j2 true",
+    "p1 j1 false",
+    "p1 j2 false",
+  ]);
 });
 
 it("nothing is reported after shutdown", async () => {
@@ -122,6 +131,8 @@ it("shutdown sends no delete for a job of a Private project", async () => {
   await q.shutdown();
   expect(j.state).toBe("CANCELLED");
   expect(t.radar.deleted).toEqual([]);
+  // No delete to wait for: not running at once, and only once after the run has unwound.
+  expect(t.serverJobs).toEqual(["p2 j1 true", "p2 j1 false"]);
   await until(() => !q.busy());
   expect(t.serverJobs).toEqual(["p2 j1 true", "p2 j1 false"]);
 });
