@@ -44,6 +44,11 @@ export interface Merged {
   readonly full: number;
 }
 
+export interface ResultStoreOptions {
+  /** Gets the error of each listener that threw; without it the first error is rethrown after the call's listeners ran. */
+  readonly onListenerError?: (error: unknown) => void;
+}
+
 /** Removes a listener again. */
 export type Unsubscribe = () => void;
 
@@ -97,8 +102,20 @@ function newer(row: HostResult, old: HostResult): boolean {
 /**
  * All host rows of the project, keyed by host. There is one store per project; it knows nothing of projects. JS runs one
  * thread, so there are no locks: a listener runs on the call that made the change, after the change.
+ *
+ * A listener that throws never stops the others: every listener runs in its own try/catch. The errors go to
+ * `onListenerError`, one call each. Without a handler, the first error is rethrown once every listener of the call has
+ * run, so misuse still surfaces; the change itself is always kept.
  */
 export class ResultStore {
+  private readonly onListenerError: ((error: unknown) => void) | undefined;
+  /** Errors of listeners in the call that is running; settled when it ends. */
+  private pending: unknown[] = [];
+
+  constructor(options?: ResultStoreOptions) {
+    this.onListenerError = options?.onListenerError;
+  }
+
   private readonly rows = new Map<string, HostResult>();
   /** Hosts of each domain in store order, so a domain's rows are found without walking all of them. */
   private readonly byDomain = new Map<string, Set<string>>();
@@ -170,6 +187,7 @@ export class ResultStore {
     this.cardOf.set(d, card);
     if (old !== undefined && domainCardsEqual(old, card)) return;
     this.fire(new Set([d]));
+    this.settle();
   }
 
   /** Every card, by domain. */
@@ -198,6 +216,7 @@ export class ResultStore {
     const entry = historyEntryOf(now, atMs);
     this.historyOf.set(d, historyWith(this.history(d), entry));
     this.fire(new Set([d]));
+    this.settle();
   }
 
   /** Every history, by domain. */
@@ -226,7 +245,8 @@ export class ResultStore {
     const row = withLogin(old, page);
     this.store(row);
     this.fire(new Set([row.domain]));
-    for (const l of [...this.loginListeners]) l(row);
+    this.each(this.loginListeners, (l) => l(row));
+    this.settle();
     return true;
   }
 
@@ -264,6 +284,7 @@ export class ResultStore {
     }
     if (added.length > 0 || changed) this.fire(new Set([d]));
     if (added.length > 0) this.announce(added);
+    this.settle();
   }
 
   /**
@@ -285,6 +306,7 @@ export class ResultStore {
     if (added.length > 0) {
       this.fire(new Set([d]));
       this.announce(added);
+      this.settle();
     }
     return added;
   }
@@ -319,6 +341,7 @@ export class ResultStore {
     this.store(row);
     this.fire(new Set([row.domain]));
     this.announce([row.host]);
+    this.settle();
     return row;
   }
 
@@ -345,7 +368,8 @@ export class ResultStore {
     });
     this.store(row);
     this.fire(new Set([row.domain]));
-    for (const l of [...this.checkListeners]) l(row);
+    this.each(this.checkListeners, (l) => l(row));
+    this.settle();
     return row;
   }
 
@@ -387,6 +411,7 @@ export class ResultStore {
       domains.add(row.domain);
     }
     if (domains.size > 0) this.fire(domains);
+    this.settle();
     return { added, updated, kept, full };
   }
 
@@ -418,6 +443,7 @@ export class ResultStore {
       }
     }
     if (changed || stale.size > 0) this.fire(stale);
+    this.settle();
   }
 
   /**
@@ -440,7 +466,9 @@ export class ResultStore {
     }
     if (changed > 0) {
       this.fire(domains);
-      for (const l of [...this.triageListeners]) l(domains);
+      const copy = new Set(domains);
+      this.each(this.triageListeners, (l) => l(copy));
+      this.settle();
     }
     return changed;
   }
@@ -453,6 +481,7 @@ export class ResultStore {
       if (gone !== undefined) domains.add(gone.domain);
     }
     if (domains.size > 0) this.fire(domains);
+    this.settle();
   }
 
   host(host: string): HostResult | undefined {
@@ -533,11 +562,37 @@ export class ResultStore {
 
   private announce(added: readonly string[]): void {
     const found = [...added];
-    for (const l of [...this.foundListeners]) l(found);
+    this.each(this.foundListeners, (l) => l(found));
   }
 
   private fire(domains: ReadonlySet<string>): void {
-    for (const l of [...this.listeners]) l();
-    for (const l of [...this.domainListeners]) l(domains);
+    this.each(this.listeners, (l) => l());
+    const copy = new Set(domains);
+    this.each(this.domainListeners, (l) => l(copy));
+  }
+
+  private each<T>(list: readonly T[], call: (l: T) => void): void {
+    for (const l of [...list]) {
+      try {
+        call(l);
+      } catch (e) {
+        this.pending.push(e);
+      }
+    }
+  }
+
+  /** Ends a call: hands the errors of its listeners to the handler, or rethrows the first one. */
+  private settle(): void {
+    const errors = this.pending;
+    this.pending = [];
+    if (errors.length === 0) return;
+    if (this.onListenerError === undefined) throw errors[0];
+    for (const e of errors) {
+      try {
+        this.onListenerError(e);
+      } catch {
+        // A failing handler must not undo the change either.
+      }
+    }
   }
 }

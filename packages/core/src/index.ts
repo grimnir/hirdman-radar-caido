@@ -194,6 +194,7 @@ export {
   MAX_ROWS,
   type Merged,
   ResultStore,
+  type ResultStoreOptions,
   type Unsubscribe,
 } from "./model/result-store";
 export { baseDomain, parentDomains } from "./view/parent-domains";

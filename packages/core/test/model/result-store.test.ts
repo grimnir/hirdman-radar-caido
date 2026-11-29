@@ -602,3 +602,71 @@ describe("result store", () => {
     expect(previous(0, 0, 0, 0, undefined)).toEqual(PREVIOUS_FIRST);
   });
 });
+
+describe("a throwing listener", () => {
+  function wired(options?: ConstructorParameters<typeof ResultStore>[0]) {
+    const s = new ResultStore(options);
+    const ran: string[] = [];
+    s.addListener(() => {
+      ran.push("change1");
+      throw new Error("boom");
+    });
+    s.addListener(() => ran.push("change2"));
+    s.addDomainListener(() => ran.push("domain"));
+    s.addCheckListener(() => ran.push("check"));
+    return { s, ran };
+  }
+
+  it("doesNotStopTheOtherListenersAndTheHandlerGetsTheError", () => {
+    const errors: unknown[] = [];
+    const { s, ran } = wired({ onListenerError: (e) => errors.push(e) });
+    const r = s.apply("example.com", hostCheck("a.example.com", true, 0), T1);
+    expect(r).toBeDefined();
+    expect(ran).toEqual(["change1", "change2", "domain", "check"]);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe("boom");
+    expect(s.host("a.example.com")).toEqual(r);
+  });
+
+  it("withoutAHandlerTheCallThrowsAfterEveryListenerRanAndTheRowIsStored", () => {
+    const { s, ran } = wired();
+    expect(() =>
+      s.apply("example.com", hostCheck("a.example.com", true, 0), T1),
+    ).toThrow("boom");
+    expect(ran).toEqual(["change1", "change2", "domain", "check"]);
+    expect(s.host("a.example.com")).toBeDefined();
+  });
+
+  it("isIsolatedInTheOtherListenerKindsToo", () => {
+    const errors: unknown[] = [];
+    const s = new ResultStore({ onListenerError: (e) => errors.push(e) });
+    const ran: string[] = [];
+    s.addFoundListener(() => {
+      throw new Error("f");
+    });
+    s.addFoundListener(() => ran.push("found2"));
+    s.addLoginListener(() => {
+      throw new Error("l");
+    });
+    s.addTriageListener(() => {
+      throw new Error("t");
+    });
+    s.addTriageListener(() => ran.push("triage2"));
+    s.found("example.com", ["a.example.com"]);
+    s.noteLogin("a.example.com", FORM);
+    s.triage(["a.example.com"], (t) => ({ ...t, status: "DONE" }));
+    expect(ran).toEqual(["found2", "triage2"]);
+    expect(errors.map((e) => (e as Error).message)).toEqual(["f", "l", "t"]);
+  });
+
+  it("getsACopyOfTheTriagedDomains", () => {
+    const s = new ResultStore();
+    s.found("example.com", ["a.example.com"]);
+    const seen: ReadonlySet<string>[] = [];
+    s.addTriageListener((d) => seen.push(d));
+    s.addDomainListener((d) => seen.push(d));
+    s.triage(["a.example.com"], (t) => ({ ...t, status: "DONE" }));
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toBe(seen[1]);
+  });
+});
