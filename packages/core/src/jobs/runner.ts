@@ -781,14 +781,17 @@ export class JobRunner {
     const job = c.job;
     // A start abandoned by a cancel may still create the job: it is deleted when its id comes.
     const id = await this.call(c, (r) => r.startJob(request), {
-      late: (late) => this.deleteAbandoned(job, server, late),
+      late: (late) => this.deleteAbandoned(c, server, late),
       resizable,
     });
     job.serverJob = { radar: server, id };
     this.d.serverJob(job.projectId, id, true);
     if (c.cancelled) {
-      // Cancelled while the job was being created, so the queue may have missed its id.
-      await deleteQuietly(server, id, JobRunner.DELETE_TIMEOUT_MS);
+      // Cancelled while the job was being created, so the queue may have missed its id. A Private project sends
+      // nothing, not even this delete: the server drops a job nobody polls within a minute.
+      if (!this.offNow(c)) {
+        await deleteQuietly(server, id, JobRunner.DELETE_TIMEOUT_MS);
+      }
       throw new Stop();
     }
     const started = this.d.clock.now();
@@ -1208,10 +1211,16 @@ export class JobRunner {
     this.deleteLater(c.job.projectId, live, JobRunner.FAIL_DELETE_TIMEOUT_MS);
   }
 
-  /** The id of a server job a cancelled start made: running until its delete is done. */
-  private deleteAbandoned(job: Job, radar: Radar, id: string): void {
-    this.d.serverJob(job.projectId, id, true);
-    this.deleteLater(job.projectId, { radar, id }, JobRunner.DELETE_TIMEOUT_MS);
+  /** The id of a server job a cancelled start made: running until its delete is done, or at once let go in Private. */
+  private deleteAbandoned(c: Run, radar: Radar, id: string): void {
+    const projectId = c.job.projectId;
+    this.d.serverJob(projectId, id, true);
+    if (this.offNow(c)) {
+      // Private: no delete goes out; the server drops a job nobody polls within a minute.
+      this.d.serverJob(projectId, id, false);
+      return;
+    }
+    this.deleteLater(projectId, { radar, id }, JobRunner.DELETE_TIMEOUT_MS);
   }
 
   /** Deletes without waiting; the job counts as running until the delete is done. */
@@ -1237,6 +1246,7 @@ export class JobRunner {
     this.d.serverJob(job.projectId, live.id, false);
   }
 
+  /** Private for the job's project, as the switch or the transport said; settings that cannot be read count too. */
   private offNow(c: Run): boolean {
     if (c.privateSeen) return true;
     try {
