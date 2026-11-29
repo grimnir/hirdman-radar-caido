@@ -1,0 +1,23 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "event": "queued",
+      "data": {
+        "position": 1,
+        "eta_sec": 40
+      }
+    },
+    {
+      "seq": 2,
+      "event": "scan_started",
+      "data": {
+        "scan_id": "…",
+        "domain": "example.com",
+        "mode": "basic"
+      }
+    }
+  ],
+  "next": 2,
+  "done": false
+}

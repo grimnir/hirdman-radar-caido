@@ -1,0 +1,17 @@
+{
+  "domain": "example.com",
+  "subdomains": [
+    {
+      "host": "vpn.example.com",
+      "priority": 3
+    },
+    {
+      "host": "blog.example.com",
+      "priority": 0
+    }
+  ],
+  "failed_sources": [
+    "crtsh"
+  ],
+  "duration_sec": 4.2
+}

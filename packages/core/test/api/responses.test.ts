@@ -3,19 +3,142 @@ import { expect, it } from "vitest";
 import {
   arr,
   int,
+  jobRequestJson,
+  jobRequestOfDomain,
+  jobRequestOfHosts,
   MalformedAnswer,
   MalformedEvent,
   obj,
   oneLine,
   optInt,
   optStr,
+  parseJobPage,
   parseJson,
+  parseMeta,
+  parseSavedScan,
+  parseSubdomainList,
+  savedChecks,
   str,
 } from "../../src/index";
 
-// not ported: metaParses, metaHostsLeftIsReadWhenSent, jobPageParses, emptyJobPageHasNoEvents, subdomainsParse,
-//   jobRequestJson: they test the Gson models (Meta, JobPage, SubdomainList, JobRequest), ported in Task 3 on top of
-//   the readers below.
+import { META, PAGE, SUBDOMAINS } from "./samples";
+
+it("meta parses", () => {
+  const m = parseMeta(parseJson(META));
+  expect(m.apiVersion).toBe(1);
+  expect(m.minPluginVersion).toBe("0.1.0");
+  expect(m.keyName).toBe("anonymous");
+  expect(m.limits).toEqual({
+    maxHosts: 50,
+    hostsPerSec: 1.5,
+    hostsPerHour: 300,
+    hostsLeft: undefined,
+  });
+  expect(m.notes.countsOnly.startsWith("Counts only")).toBe(true);
+  expect(m.notes.coverage.startsWith("The automated check")).toBe(true);
+});
+
+it("meta hosts left is read when sent", () => {
+  const m = parseMeta(
+    parseJson(
+      META.replace(
+        '"hosts_per_hour": 300',
+        '"hosts_per_hour": 300, "hosts_left": 120',
+      ),
+    ),
+  );
+  expect(m.limits).toEqual({
+    maxHosts: 50,
+    hostsPerSec: 1.5,
+    hostsPerHour: 300,
+    hostsLeft: 120,
+  });
+  expect(parseMeta(parseJson(META)).limits.hostsLeft).toBeUndefined();
+});
+
+it("meta with a wrong type or no limits is malformed", () => {
+  expect(() => parseMeta(parseJson('{"api_version":"1"}'))).toThrow(
+    MalformedAnswer,
+  );
+  expect(() => parseMeta(parseJson('{"api_version":1}'))).toThrow(
+    MalformedAnswer,
+  );
+});
+
+it("job page parses", () => {
+  const p = parseJobPage(parseJson(PAGE));
+  expect(p.events).toHaveLength(2);
+  expect(p.next).toBe(2);
+  expect(p.done).toBe(false);
+  expect(p.events[0]?.event).toBe("queued");
+  expect(p.events[0]?.seq).toBe(1);
+  expect((p.events[0]?.data as { eta_sec: number }).eta_sec).toBe(40);
+});
+
+it("empty job page has no events", () => {
+  const p = parseJobPage(parseJson('{"next":7,"done":true}'));
+  expect(p.events).toEqual([]);
+  expect(p.done).toBe(true);
+});
+
+it("subdomains parse", () => {
+  const s = parseSubdomainList(parseJson(SUBDOMAINS));
+  expect(s.domain).toBe("example.com");
+  expect(s.subdomains).toEqual([
+    { host: "vpn.example.com", priority: 3 },
+    { host: "blog.example.com", priority: 0 },
+  ]);
+  expect(s.failedSources).toEqual(["crtsh"]);
+});
+
+it("job request json", () => {
+  expect(jobRequestJson(jobRequestOfDomain("example.com", true))).toBe(
+    '{"domain":"example.com","rescan":true}',
+  );
+  expect(jobRequestJson(jobRequestOfDomain("example.com", false))).toBe(
+    '{"domain":"example.com","rescan":false}',
+  );
+  expect(jobRequestJson(jobRequestOfHosts(["a", "b"]))).toBe(
+    '{"hosts":["a","b"]}',
+  );
+  expect(jobRequestJson(jobRequestOfHosts(["a", "b"], true))).toBe(
+    '{"hosts":["a","b"],"rescan":true}',
+  );
+  expect(jobRequestJson(jobRequestOfHosts(["a"], false))).toBe(
+    '{"hosts":["a"]}',
+  );
+});
+
+it("a saved scan replays its root check and then every subdomain check", () => {
+  const s = parseSavedScan(
+    parseJson(`{
+      "domain": "example.com", "status": "done", "scanned_at": "2026-11-20T14:00:00Z",
+      "db_stats": {"email_count": 3, "risk": "high"},
+      "domain_check": {"domain": "example.com", "hc_checked": true},
+      "subdomains": [
+        {"domain": "a.example.com", "scanned_at": "2026-11-19T10:00:00Z"},
+        null,
+        {"domain": "b.example.com"}
+      ],
+      "subdomain_limit": {"count": 2, "discovered": 9},
+      "summary": {"total_subdomains": 2, "unchecked_hosts": 0}
+    }`),
+  );
+  expect(s.dbStats?.emailCount).toBe(3);
+  expect(s.subdomainLimit).toEqual({
+    type: "subdomain_limit",
+    count: 2,
+    discovered: 9,
+  });
+  expect(s.summary?.totalSubdomains).toBe(2);
+  const cs = savedChecks(s);
+  expect(cs.map((c) => [c.domain, c.root, c.replayed, c.scannedAt])).toEqual([
+    ["example.com", true, true, "2026-11-20T14:00:00Z"],
+    ["a.example.com", false, true, "2026-11-19T10:00:00Z"],
+    ["b.example.com", false, true, "2026-11-20T14:00:00Z"],
+  ]);
+  expect(savedChecks(parseSavedScan(parseJson("{}")))).toEqual([]);
+});
 
 it("one line handles short text", () => {
   expect(oneLine("  plain ")).toBe("plain");

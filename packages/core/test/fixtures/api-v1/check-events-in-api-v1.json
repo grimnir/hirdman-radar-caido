@@ -1,0 +1,30 @@
+{
+  "domain": "vpn.example.com",
+  "hc_corp_found": 4,
+  "hc_origin_found": 0,
+  "db_email_count": 12,
+  "db_url_count": 3,
+  "source": "burp",
+  "breach_sources": [
+    {
+      "name": "Stealer Logs",
+      "count": 4
+    }
+  ],
+  "stealer_count": 4,
+  "hc_checked": true,
+  "scanned_at": "2026-11-20T14:05:31Z",
+  "replayed": false,
+  "findings": [
+    {
+      "kind": "stealer_logs",
+      "severity": "high",
+      "confidence": "tentative",
+      "name": "Host found in infostealer logs",
+      "detail": "<p>…</p>",
+      "background": "<p>…</p>",
+      "remediation": "<p>…</p>",
+      "review": "A full HIRDMAN review shows which devices and people are affected, …"
+    }
+  ]
+}

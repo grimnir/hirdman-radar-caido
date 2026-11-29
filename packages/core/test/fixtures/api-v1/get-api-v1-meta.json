@@ -1,0 +1,21 @@
+{
+  "api_version": 1,
+  "min_plugin_version": "0.1.0",
+  "latest_plugin_version": "0.2.0",
+  "release_url": "https://github.com/grimnir/hirdman-radar-burp/releases/latest",
+  "key_name": "anonymous",
+  "limits": {
+    "max_hosts": 50,
+    "hosts_per_sec": 1.5,
+    "hosts_per_hour": 300,
+    "hosts_left": 300
+  },
+  "notes": {
+    "database": "Partial check: about a third of a full HIRDMAN review.",
+    "coverage": "The automated check covers about a third of a full HIRDMAN review.",
+    "counts_only": "Counts only: no accounts, passwords, raw records or dumps.",
+    "acceptable_use": "Use only for testing you are authorised to do.",
+    "abuse_contact": "user@example.com",
+    "announcement": "Checks are slower today."
+  }
+}

@@ -1,0 +1,8 @@
+Fixtures follow the public API v1 contract.
+sha256 2d3f9eb82f64383e7dc05e5fb9391feeb1117a0d978abfcdc4b09230403b9a1c
+emails replaced: 1
+fixture errors-and-retries
+fixture check-events-in-api-v1
+fixture get-api-v1-meta
+fixture get-api-v1-subdomains-domain-x-rescan-true
+fixture get-api-v1-jobs-id-after-n

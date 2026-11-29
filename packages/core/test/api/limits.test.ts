@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { ApiException, MAX_TEXT, oneLine, reply } from "../../src/index";
 
 // not ported: onlyTwoHundredToTwoNinetyNineIsSuccess, anAnswerOfExactlyTheBodyCapIsRead (RadarClient, Task 3).
-// not ported: theHourlyLimitWarningIsRecognized (ServerEvent, a later task).
+// theHourlyLimitWarningIsRecognized is ported in server-event.test.ts, next to ServerEvent.
 
 it("an error body of exactly the cap still gives its message", () => {
   const start = '{"error":"';

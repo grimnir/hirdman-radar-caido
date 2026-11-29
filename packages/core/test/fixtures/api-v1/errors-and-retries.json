@@ -1,0 +1,4 @@
+{
+  "error": "hourly limit without a key: 300 hosts per hour",
+  "code": "hourly_limit"
+}
