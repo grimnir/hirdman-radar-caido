@@ -315,7 +315,8 @@ export class JobRunner {
     "Hirdman Radar: the server answered for hosts this job did not ask about; they were ignored (";
   static readonly UNEXPECTED = MALFORMED;
 
-  private readonly formatTime: StatusText.FormatTime;
+  /** Hours and minutes of a moment, as the statuses show them; the queue's "Retry at" uses it too. */
+  readonly formatTime: StatusText.FormatTime;
   private readonly random: () => number;
 
   constructor(private readonly d: RunnerDeps) {
@@ -353,6 +354,25 @@ export class JobRunner {
       return [];
     } finally {
       this.letGo(c.job);
+    }
+  }
+
+  /**
+   * The queue's delete of the server job of a job it cancelled, best effort. A Private project, or settings that
+   * cannot be read, send nothing. The run reports the server job not running itself when it unwinds.
+   */
+  async deleteCancelled(
+    projectId: string,
+    live: ServerJob,
+    timeoutMs: number,
+  ): Promise<void> {
+    if (this.offFor(projectId)) return;
+    try {
+      await deleteQuietly(live.radar, live.id, timeoutMs);
+    } catch (e) {
+      this.d.log(
+        `Hirdman Radar: the server job could not be deleted: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
 
@@ -1248,9 +1268,13 @@ export class JobRunner {
 
   /** Private for the job's project, as the switch or the transport said; settings that cannot be read count too. */
   private offNow(c: Run): boolean {
-    if (c.privateSeen) return true;
+    return c.privateSeen || this.offFor(c.job.projectId);
+  }
+
+  /** Private for the project as the switch says; settings that cannot be read count too. */
+  private offFor(projectId: string): boolean {
     try {
-      return this.d.options(c.job.projectId).privateProject;
+      return this.d.options(projectId).privateProject;
     } catch {
       return true;
     }

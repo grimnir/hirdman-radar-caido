@@ -213,6 +213,7 @@ export { Job, type JobInit, type ServerJob } from "./jobs/job";
 export { JOB_KINDS, type JobKind, jobKindLabel } from "./jobs/job-kind";
 export { JOB_STATES, type JobState, jobStateFinished } from "./jobs/job-state";
 export { MetaGate } from "./jobs/meta-gate";
+export { JobQueue } from "./jobs/queue";
 export {
   decideRetry,
   type Fail,
