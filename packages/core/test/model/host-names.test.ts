@@ -157,3 +157,36 @@ it("within accepts the domain itself and names under it", () => {
   expect(within("a.example.com", "example.com")).toBe(true);
   expect(within("badexample.com", "example.com")).toBe(false);
 });
+
+// Expected values come from node's url.domainToASCII (UTS #46 non-transitional, like browsers), not from Burp's IDNA2003.
+it("domainInput encodes national names as browsers do", () => {
+  expect(domainInput("bücher.de")).toBe("xn--bcher-kva.de");
+  expect(domainInput("日本語.jp")).toBe("xn--wgv71a119e.jp");
+  expect(domainInput("😀.com")).toBe("xn--e28h.com");
+  expect(domainInput("mañana.example.com")).toBe("xn--maana-pta.example.com");
+  // fullwidth letters and full stop are mapped; an ideographic full stop separates labels
+  expect(domainInput("ｅｘａｍｐｌｅ．ｃｏｍ")).toBe("example.com");
+  expect(domainInput("例え。jp")).toBe("xn--r8jz45g.jp");
+  // non-transitional: sharp s and final sigma stay (IDNA2003 would give strasse.de)
+  expect(domainInput("straße.de")).toBe("xn--strae-oqa.de");
+  expect(domainInput("ςa.com")).toBe("xn--a-xmb.com");
+  // mixed ASCII and non-ASCII label
+  expect(domainInput(`${"a".repeat(40)}é.com`)).toBe(
+    `xn--${"a".repeat(40)}-ftd.com`,
+  );
+  expect(domainInput(`${"é".repeat(40)}.com`)).toBe(
+    `xn--9c${"a".repeat(40)}.com`,
+  );
+});
+
+it("domainInput drops ignored characters and rejects joiners and bad xn-- labels", () => {
+  expect(domainInput("a­b.com")).toBe("ab.com");
+  expect(domainInput("a​b.com")).toBe("ab.com");
+  expect(domainInput("a️b.com")).toBe("ab.com");
+  expect(domainInput("ab‍c.de")).toBeUndefined();
+  expect(domainInput("ab‌c.de")).toBeUndefined();
+  expect(domainInput("xn--é.com")).toBeUndefined();
+  // the encoded label is held to 63 characters
+  expect(domainInput(`${"a".repeat(55)}é.com`)).toHaveLength(63 + 4);
+  expect(domainInput(`${"a".repeat(56)}é.com`)).toBeUndefined();
+});

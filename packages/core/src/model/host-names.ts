@@ -78,22 +78,32 @@ function punycode(label: string): string {
   return out;
 }
 
+/** UTS #46 "ignored" characters: soft hyphen, combining grapheme joiner, Mongolian variation selectors, zero-width space, word joiner, variation selectors, BOM. */
+const IGNORED =
+  // eslint-disable-next-line no-misleading-character-class
+  /[\u00ad\u034f\u180b-\u180d\u180f\u200b\u2060\ufe00-\ufe0f\ufeff]/g;
+
 /**
- * The name in its xn-- form, or undefined when a label cannot be made one (too long, empty inner label). The input is
- * lower-cased and compatibility-normalized first, the way nameprep does.
+ * The name in its xn-- form, or undefined when a label cannot be made one. The target is UTS #46 non-transitional
+ * processing, as browsers and WHATWG URL do it (so "straße.de" becomes xn--strae-oqa.de); Burp used IDNA2003, which
+ * gives strasse.de. Known deviations: BiDi rules are not checked, and a label with U+200C or U+200D is rejected
+ * because CONTEXTJ is not implemented.
  */
 function toAscii(s: string): string | undefined {
   const mapped = s
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[。．｡]/g, ".");
+    .replace(IGNORED, "")
+    .replace(/[\u3002\uff0e\uff61]/g, ".");
   const labels = mapped.split(".");
   const out: string[] = [];
   for (const [i, label] of labels.entries()) {
-    // Java accepts a single empty last label (a trailing dot); the others are errors.
+    // A single empty last label is a trailing dot; the others are errors.
     if (label === "" && i < labels.length - 1) return undefined;
+    if (/[\u200c\u200d]/.test(label)) return undefined;
     // eslint-disable-next-line no-control-regex
     const ascii = /^[\u0000-\u007f]*$/.test(label);
+    if (!ascii && label.startsWith("xn--")) return undefined;
     const encoded = ascii ? label : `xn--${punycode(label)}`;
     if (encoded.length > 63) return undefined;
     out.push(encoded);
