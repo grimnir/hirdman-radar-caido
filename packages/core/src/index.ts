@@ -1,4 +1,11 @@
 export { ApiException, type ApiExceptionKind } from "./api/api-exception";
+export {
+  MAX_HOSTS,
+  MAX_SUBDOMAINS,
+  type Radar,
+  radarClient,
+  type RadarClientOptions,
+} from "./api/client";
 export { parseServerUrl } from "./api/connection";
 export {
   type BreachSource,

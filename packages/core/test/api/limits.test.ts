@@ -1,8 +1,50 @@
 import { expect, it } from "vitest";
 
-import { ApiException, MAX_TEXT, oneLine, reply } from "../../src/index";
+import {
+  ApiException,
+  MAX_BODY,
+  MAX_TEXT,
+  oneLine,
+  radarClient,
+  reply,
+} from "../../src/index";
+import { FakeTransport } from "../fakes/fake-transport";
 
-// not ported: onlyTwoHundredToTwoNinetyNineIsSuccess, anAnswerOfExactlyTheBodyCapIsRead (RadarClient, Task 3).
+import { META } from "./samples";
+
+const metaFrom = (t: FakeTransport) =>
+  radarClient({
+    serverUrl: "https://scan.example.com",
+    transport: t,
+    version: "9.9.9",
+    projectId: "p1",
+  }).meta();
+
+it("only 200 to 299 is success", async () => {
+  expect(
+    (await metaFrom(new FakeTransport().reply(200, META))).limits.maxHosts,
+  ).toBe(50);
+  expect(
+    (await metaFrom(new FakeTransport().reply(299, META))).limits.maxHosts,
+  ).toBe(50);
+  for (const status of [199, 300]) {
+    const e = await metaFrom(new FakeTransport().reply(status, META)).catch(
+      (x: unknown) => x,
+    );
+    expect(e, `status ${status}`).toBeInstanceOf(ApiException);
+    expect((e as ApiException).kind, `status ${status}`).toBe("http");
+  }
+});
+
+it("an answer of exactly the body cap is read", async () => {
+  const meta = META.trim();
+  const body = meta + " ".repeat(MAX_BODY - meta.length);
+  expect(body.length).toBe(MAX_BODY);
+  expect(
+    (await metaFrom(new FakeTransport().reply(200, body))).limits.maxHosts,
+  ).toBe(50);
+});
+
 // theHourlyLimitWarningIsRecognized is ported in server-event.test.ts, next to ServerEvent.
 
 it("an error body of exactly the cap still gives its message", () => {
