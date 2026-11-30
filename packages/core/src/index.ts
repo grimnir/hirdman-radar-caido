@@ -229,8 +229,7 @@ export {
   type RunOptions,
 } from "./jobs/runner";
 export {
-  describe,
-  type DescriptionParts,
+  type DescriptionExtra,
   escapeMarkdown,
   findingDescription,
   htmlText,

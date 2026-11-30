@@ -58,7 +58,14 @@ importers:
         specifier: 0.60.0
         version: 0.60.0
 
-  packages/core: {}
+  packages/core:
+    devDependencies:
+      micromark:
+        specifier: 4.0.3
+        version: 4.0.3
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
 
   packages/frontend:
     dependencies:

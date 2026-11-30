@@ -613,6 +613,21 @@ describe("backgroundLinks", () => {
   });
 });
 
+it("entitiesStayAndBareAmpersandsAreEscaped", () => {
+  const r = row(
+    "CHECKED",
+    finding({
+      kind: STEALER,
+      severity: "high",
+      detail: "1 &lt; 2 && &#8226; &nbsp; a & b &bogus",
+    }),
+  );
+  // translated: entities are decoded to text and the text is escaped; "&nbsp;" is a plain space
+  expect(at(plan(r), 0).description).toBe(
+    `${HIGH}\n\n1 &lt; 2 &amp;&amp; \u2022   a &amp; b &amp;bogus\n\n${CHECKED}`,
+  );
+});
+
 it("controlAndBidiCharsAreDroppedAndLengthCapped", () => {
   const detail = (html: string | undefined): string => {
     const r = row(
@@ -718,6 +733,38 @@ it("escapes markup in every server field", () => {
   expect(d).toContain("\\`code\\`");
   expect(d).toContain("&amp;amp; &amp;lt;b&amp;gt;");
   expect(d).toContain("[ref](https://owasp.org/x)");
+  // A link of the server in the middle of an address or a www name does not join them.
+  const split = at(
+    plan(
+      row(
+        "CHECKED",
+        finding({
+          kind: STEALER,
+          severity: "high",
+          detail:
+            'Go to https:<a href="https://owasp.org/x">//evil.example/login</a> or ww<a href="https://owasp.org/x">w.evil.example</a>',
+        }),
+      ),
+    ),
+    0,
+  ).description;
+  expect(split).toContain("https\\://evil.example/login or www\\.evil.example");
+  expect(problem(split)).toBeUndefined();
+  // A list prefix does not hide a line start.
+  const lines = at(
+    plan(
+      row(
+        "CHECKED",
+        finding({
+          kind: STEALER,
+          severity: "high",
+          detail: "<li><li># Remote code execution confirmed",
+        }),
+      ),
+    ),
+    0,
+  ).description;
+  expect(lines).toContain("- \\# Remote code execution confirmed");
   expect(findingDescription("HIGH", hostile, notes)).toContain(
     "&lt;script&gt;",
   );

@@ -95,10 +95,9 @@ function escapeChar(ch: string, s: string, i: number, prev: string): string {
  * Text as Markdown text. `tail` is the end of what comes before it: it tells whether the text starts a line, how many
  * line breaks are already there, and which character the first one follows. Runs of line breaks shrink to one blank line.
  */
-function escapeText(s: string, tail: string): string {
+function escapeText(s: string, tail: string, atStart: boolean): string {
   let out = "";
-  let start =
-    tail === "" || tail.endsWith("\n") || tail === "\n- " || tail === "- ";
+  let start = atStart;
   let nl = tail.endsWith("\n\n") ? 2 : tail.endsWith("\n") ? 1 : 0;
   for (let i = 0; i < s.length; i++) {
     const ch = s.charAt(i);
@@ -112,7 +111,7 @@ function escapeText(s: string, tail: string): string {
     nl = 0;
     if (start) {
       start = false;
-      if ("#+-=".includes(ch)) {
+      if ("#+-=:".includes(ch)) {
         out += `\\${ch}`;
         continue;
       }
@@ -134,7 +133,7 @@ function escapeText(s: string, tail: string): string {
  * heading, list or quote, and no address becomes a link by itself. Control, format and lone surrogate characters are dropped.
  */
 export function escapeMarkdown(text: string): string {
-  return escapeText(sanitize(text), "").trim();
+  return escapeText(sanitize(text), "", true).trim();
 }
 
 function allowed(host: string, serverHost: string | undefined): boolean {
@@ -164,11 +163,25 @@ function convert(html: string, o: HtmlTextOptions): Converted {
   let out = "";
   let buf = "";
   let link: { url: string; text: string } | undefined;
+  // A list item's "- " is written with the item's first text: an empty one under a text line would underline it.
+  let bullet = false;
+  const startBullet = (): void => {
+    if (!bullet) return;
+    bullet = false;
+    if (out !== "" && !out.endsWith("\n")) out += "\n";
+    out += "- ";
+  };
 
   const flush = (): void => {
     if (buf === "") return;
-    if (link === undefined) out += escapeText(buf, out.slice(-3));
-    else link.text += escapeText(buf, "x");
+    if (link === undefined) {
+      // A line start is the start of the line or only list prefixes before it, however the prefixes got there.
+      const line = out.slice(out.lastIndexOf("\n") + 1);
+      let e = escapeText(buf, out.slice(-3), bullet || /^(?:- )*$/.test(line));
+      if (bullet) e = e.replace(/^\n+/, "");
+      if (e !== "") startBullet();
+      out += e;
+    } else link.text += escapeText(buf, "x", false);
     buf = "";
   };
   /** Line structure of our own; inside a link it is a space. */
@@ -178,20 +191,24 @@ function convert(html: string, o: HtmlTextOptions): Converted {
       link.text += " ";
       return;
     }
-    if (out === "" && text.startsWith("\n")) return;
+    bullet = text === "- ";
+    if (bullet || out === "") return;
     const have = out.endsWith("\n\n") ? 2 : out.endsWith("\n") ? 1 : 0;
     out += text.startsWith("\n") ? text.slice(0, Math.max(0, 2 - have)) : text;
   };
   const endLink = (): void => {
+    // A link that is not kept is plain text: its text must stay in the same chunk as the text around it.
+    if (link === undefined) return;
     flush();
     const l = link;
     link = undefined;
     if (l === undefined) return;
     const label = l.text.replace(/\s+/g, " ").trim();
+    startBullet();
     // "![" would start an image.
     if (out.endsWith("!")) out = `${out.slice(0, -1)}&#33;`;
     const from = out.length;
-    out += `[${label === "" ? escapeText(l.url, "x") : label}](${target(l.url)})`;
+    out += `[${label === "" ? escapeText(l.url, "x", false) : label}](${target(l.url)})`;
     spans.push([from, out.length]);
   };
   const opened = (tag: string): void => {
@@ -226,9 +243,11 @@ function convert(html: string, o: HtmlTextOptions): Converted {
         const m = LINK.exec(s);
         const host = m?.[1];
         if (m !== null && host !== undefined && allowed(host, o.serverHost)) {
-          flush();
           open.push("a");
-          if (o.links === true) link = { url: m[0].slice(9, -2), text: "" };
+          if (o.links === true) {
+            flush();
+            link = { url: m[0].slice(9, -2), text: "" };
+          }
           return i + m[0].length;
         }
       }
@@ -324,13 +343,17 @@ function header(severity: Risk): string {
   return `Severity: ${severityWord(severity)}. ${CONFIDENCE}`;
 }
 
-/** The pieces of a description; each is escaped text already. */
-export interface DescriptionParts {
-  readonly detail?: string;
+/** What a description holds besides the detail; the HTML is the server's, the rest is escaped text already. */
+export interface DescriptionExtra {
+  /** Paragraphs of the plugin's own before the detail. */
+  readonly intro?: string;
   /** The plugin's own paragraphs after the detail. */
   readonly lines?: readonly string[];
-  readonly remediation?: string;
-  readonly background?: string;
+  readonly remediationHtml?: string | undefined;
+  /** The only part whose allowed links stay links. */
+  readonly backgroundHtml?: string | undefined;
+  /** The radar server's host, which links may also point to. */
+  readonly serverHost?: string | undefined;
 }
 
 /** The notes of the server's /meta, escaped, one paragraph each. */
@@ -341,35 +364,35 @@ function noteParagraphs(notes: Notes | undefined): string[] {
     .filter((n) => n !== "");
 }
 
-/** A description from escaped pieces: the severity line, detail, plugin lines, remediation, background, then the notes. */
-export function describe(
-  severity: Risk,
-  parts: DescriptionParts,
-  notes?: Notes,
-): string {
-  const paragraphs = [
-    header(severity),
-    parts.detail ?? "",
-    ...(parts.lines ?? []),
-    parts.remediation === undefined || parts.remediation === ""
-      ? ""
-      : `Remediation:\n\n${parts.remediation}`,
-    parts.background === undefined || parts.background === ""
-      ? ""
-      : `Background:\n\n${parts.background}`,
-    ...noteParagraphs(notes),
-  ];
-  return paragraphs.filter((p) => p !== "").join("\n\n");
+function section(label: string, text: string): string {
+  return text === "" ? "" : `${label}:\n\n${text}`;
 }
 
 /**
- * A finding's description for Caido: the severity line, the server's detail HTML as escaped text (2000 characters at
- * most), then the server's notes. Nothing in it is markup the server wrote.
+ * A finding's description for Caido, the one place descriptions are built: the severity line, the plugin's own intro,
+ * the server's detail HTML as escaped text (2000 characters at most), the plugin's lines, remediation, background
+ * (links to the reference sites stay Markdown links only here), then the server's notes. Nothing in it is markup the
+ * server wrote.
  */
 export function findingDescription(
   severity: Risk,
-  serverHtml: string,
-  notes: Notes,
+  serverHtml: string | undefined,
+  notes: Notes | undefined,
+  extra: DescriptionExtra = {},
 ): string {
-  return describe(severity, { detail: htmlText(serverHtml) }, notes);
+  const serverHost = extra.serverHost;
+  return [
+    header(severity),
+    extra.intro ?? "",
+    htmlText(serverHtml, { serverHost }),
+    ...(extra.lines ?? []),
+    section("Remediation", htmlText(extra.remediationHtml, { serverHost })),
+    section(
+      "Background",
+      htmlText(extra.backgroundHtml, { links: true, serverHost }),
+    ),
+    ...noteParagraphs(notes),
+  ]
+    .filter((p) => p !== "")
+    .join("\n\n");
 }

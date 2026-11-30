@@ -14,6 +14,15 @@ export function problem(out: string): string | undefined {
       return `link that is not https at ${String(i)}`;
     }
   }
+  // What GFM turns into a link by itself: an address, "www." or a mail address, unless escaped. Kept links are cut out first.
+  const bare = out.replace(/\]\(https:\/\/[^)\s]*\)/g, "](");
+  if (
+    /(?<!\\):\/\//.test(bare) ||
+    /www\./i.test(bare) ||
+    /(?<!\\)@/.test(bare)
+  ) {
+    return "bare address";
+  }
   if (/&(?!amp;|lt;|gt;|#33;)/.test(out)) return "entity not allowed";
   if (/(?<!\\)(?:\\\\)*`/.test(out)) return "raw backtick";
   for (const ch of out) {

@@ -6,7 +6,7 @@ import type { HostResult } from "../model/host-result";
 import type { LoginPage } from "../model/login-page";
 import { compareRisk, type Risk } from "../model/risk";
 
-import { describe, escapeMarkdown, htmlText, plainText } from "./finding-text";
+import { escapeMarkdown, findingDescription, plainText } from "./finding-text";
 
 /**
  * Finding settings: create automatically, include hosts outside the scope, lowest severity reported, and the radar site
@@ -100,19 +100,12 @@ export function planFindings(
       kind: id,
       dedupeKey: dedupeKey(row.host, id),
       title: PREFIX + (oneLine(f.name ?? "") || kind.name),
-      description: describe(
-        kind.risk,
-        {
-          detail: htmlText(f.detail, { serverHost: server }),
-          lines: [...common, reviewLine(row, f, o.site)],
-          remediation: htmlText(f.remediation, { serverHost: server }),
-          background: htmlText(f.background, {
-            links: true,
-            serverHost: server,
-          }),
-        },
-        notes,
-      ),
+      description: findingDescription(kind.risk, f.detail, notes, {
+        lines: [...common, reviewLine(row, f, o.site)],
+        remediationHtml: f.remediation,
+        backgroundHtml: f.background,
+        serverHost: server,
+      }),
       severity: kind.risk,
       loginPage: false,
     });
@@ -146,15 +139,11 @@ function loginFinding(
     kind: LOGIN_KIND,
     dedupeKey: dedupeKey(r.host, LOGIN_KIND),
     title: PREFIX + LOGIN,
-    description: describe(
-      "LOW",
-      {
-        detail: loginDetail(r, login),
-        lines: [sourcesLine(r), checkedLine(r, o.site)],
-        remediation: LOGIN_REMEDIATION,
-      },
-      notes,
-    ),
+    description: findingDescription("LOW", undefined, notes, {
+      intro: loginDetail(r, login),
+      lines: [sourcesLine(r), checkedLine(r, o.site)],
+      remediationHtml: LOGIN_REMEDIATION,
+    }),
     severity: "LOW",
     loginPage: true,
   };
