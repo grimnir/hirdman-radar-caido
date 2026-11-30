@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { type BreachSource, type Finding, ResultStore } from "../../src/index";
+import {
+  type BreachSource,
+  copyCsv,
+  type Finding,
+  ResultStore,
+} from "../../src/index";
 import {
   checked as checkHost,
   D,
@@ -47,7 +52,8 @@ function startOf(store: ResultStore, host: string, marks?: MarksOf): string {
 }
 
 describe("start here", () => {
-  it("theColumnIsNamedStartAndSitsFirst", () => {
+  // The column is now named "Start" and comes first (owner decision), so the Java column name and index are not asserted.
+  it("theColumnIsNamedStartHereAndSitsBesideHost", () => {
     const { store, checked } = setup();
     checked("a.example.com", 0, 0, 0, undefined);
     const [v] = views(store.domain(D));
@@ -94,13 +100,32 @@ describe("start here", () => {
     const { store, checked } = setup();
     checked("vpn.example.com", 12, 5, 0, undefined, leak("high"));
     checked("quiet.example.com", 0, 0, 0, undefined);
-    const rows = shown(store, "ALL", "", {
-      marks: (h) => ({ inScope: !h.startsWith("vpn") }),
-      scopeSet: false,
-    });
-    expect(hostsOf(rows)).toEqual(["vpn.example.com", "quiet.example.com"]);
-    const none = shown(store);
-    expect(none.map((r) => r.cells.Scope)).toEqual(["", ""]);
+    checked("mail.example.com", 0, 0, 0, undefined);
+    // The marks still carry a scope (a stale cache), but none is selected: scopeSet decides.
+    const marks: MarksOf = (h) => ({ inScope: !h.startsWith("vpn") });
+    const rows = shown(store, "ALL", "", { marks, scopeSet: false });
+    expect(hostsOf(rows)).toEqual([
+      "vpn.example.com",
+      "mail.example.com",
+      "quiet.example.com",
+    ]);
+    expect(rows.map((r) => r.cells.Scope)).toEqual(["", "", ""]);
+    expect(new Set(rows.map((r) => r.sort.Scope)).size).toBe(1);
+    expect(rows[0]!.tooltip.Start).not.toContain("Out of Caido's scope");
+    expect(
+      hostsOf(shown(store, "IN_SCOPE", "", { marks, scopeSet: false })),
+    ).toHaveLength(3);
+    expect(
+      hostsOf(shown(store, "ALL", "scope:out", { marks, scopeSet: false })),
+    ).toHaveLength(0);
+    // With a scope the same marks decide.
+    const scoped = shown(store, "ALL", "", { marks, scopeSet: true });
+    expect(hostsOf(scoped)).toEqual([
+      "mail.example.com",
+      "quiet.example.com",
+      "vpn.example.com",
+    ]);
+    expect(scoped.map((r) => r.cells.Scope)).toEqual(["in", "in", "out"]);
   });
 
   it("serverPriorityThreeAddsTwoPoints", () => {
@@ -161,5 +186,13 @@ describe("start here", () => {
     );
   });
 
-  // not ported: theCopiedCsvStaysAsItWas checks the Swing table's clipboard CSV; the CSV export is Task 11.
+  it("theCopiedCsvStaysAsItWas", () => {
+    const { store, checked } = setup();
+    checked("a.example.com", 1, 0, 0, undefined, leak("high"));
+    expect(
+      copyCsv(views(store.domain(D))).startsWith(
+        "Host,Risk,Scope,Type,Infostealer,Work,Host logins,DB records,Change,Latest breach,Login page,Status\n",
+      ),
+    ).toBe(true);
+  });
 });

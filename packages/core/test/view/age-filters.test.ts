@@ -135,7 +135,8 @@ describe("age filters", () => {
   });
 
   // not ported: theAccentIsRedrawnWhenOnlyItsPeriodChanges counts Swing TableModelEvents.
-  it("theAccentFollowsTheDayItsCutoffMoves", () => {
+  // theAccentIsRedrawnWhenTheDayMovesItsCutoff: only the value part is ported (no events).
+  it("theAccentIsRedrawnWhenTheDayMovesItsCutoff", () => {
     const { store, checked } = setup();
     checked("a.example.com", "2025-11-30", NOW);
     const [now] = views(store.domain(D), undefined, NOW);

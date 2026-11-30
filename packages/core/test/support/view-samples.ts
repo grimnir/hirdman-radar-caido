@@ -88,8 +88,9 @@ export function views(
   rows: readonly HostResult[],
   marks: MarksOf = NO_MARKS,
   nowMs = NOW,
+  scopeSet = true,
 ): RowView[] {
-  return rows.map((r) => rowView(r, marks(r.host), nowMs));
+  return rows.map((r) => rowView(r, marks(r.host), nowMs, scopeSet));
 }
 
 /** The rows of the domain as the table shows them: filtered and searched, then in start here order. */
@@ -100,8 +101,9 @@ export function shown(
   options: { marks?: MarksOf; scopeSet?: boolean; nowMs?: number } = {},
 ): RowView[] {
   const q = typeof query === "string" ? parseQuery(query) : query;
-  const v = views(store.domain(D), options.marks, options.nowMs);
-  return startHereOrder(filterRows(v, show, q), options.scopeSet ?? false);
+  const scopeSet = options.scopeSet ?? false;
+  const v = views(store.domain(D), options.marks, options.nowMs, scopeSet);
+  return startHereOrder(filterRows(v, show, q, scopeSet), scopeSet);
 }
 
 export function hostsOf(rows: readonly RowView[]): string[] {

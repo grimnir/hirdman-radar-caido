@@ -297,6 +297,7 @@ export {
   COLUMNS,
   type ColumnId,
   dbText,
+  failedHosts,
   freshBreach,
   latestText,
   leaksOutOfScope,
@@ -310,6 +311,7 @@ export {
   triageText,
   utcMinute,
 } from "./view/columns";
+export { copyCsv } from "./view/copy-csv";
 export {
   filterRows,
   SHOW_FILTERS,

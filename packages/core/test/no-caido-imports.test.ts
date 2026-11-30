@@ -18,9 +18,31 @@ describe("core stays free of Caido", () => {
     const files = sources(SRC);
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
+      // from "x", import "x" (side effect), import("x"), require("x")
       expect(readFileSync(file, "utf8"), file).not.toMatch(
-        /from ["'](caido:|@caido\/)/,
+        /(from\s*|import\s*\(?\s*|require\s*\(\s*)["'](caido:|@caido\/)/,
       );
     }
+  });
+});
+
+describe("the check itself", () => {
+  const PATTERN =
+    /(from\s*|import\s*\(?\s*|require\s*\(\s*)["'](caido:|@caido\/)/;
+
+  it("catchesEveryFormOfImport", () => {
+    for (const text of [
+      'import { x } from "@caido/sdk-backend";',
+      "import 'caido:utils';",
+      'import "@caido/sdk-backend";',
+      'const m = await import("caido:utils");',
+      'const m = require("@caido/sdk-frontend");',
+    ]) {
+      expect(text).toMatch(PATTERN);
+    }
+    expect([
+      'import { x } from "./caido-like";',
+      'import "vitest";',
+    ]).not.toEqual(expect.arrayContaining([expect.stringMatching(PATTERN)]));
   });
 });

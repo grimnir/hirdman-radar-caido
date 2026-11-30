@@ -4,14 +4,16 @@ import {
   breachSource,
   COLUMNS,
   dbText,
+  failedHosts,
   leaksOutOfScope,
   check as makeCheck,
   previousText,
   type ResultStore,
-  type RowView,
   rowView,
+  type RowView,
   SHOW_FILTERS,
   showFilterLabel,
+  sourcesText,
   statusText,
   ResultStore as Store,
   triage,
@@ -32,11 +34,6 @@ const OWA = {
   kind: "KNOWN_PATH",
   label: "Outlook on the web",
   path: "/owa/",
-} as const;
-const FORTI = {
-  kind: "KNOWN_PATH",
-  label: "FortiGate SSL VPN",
-  path: "/remote/login",
 } as const;
 
 function byHost(rows: readonly RowView[], host: string): RowView {
@@ -219,21 +216,7 @@ describe("columns", () => {
   // not ported: showsOnlyTheChosenDomainAndFollowsTheStore, scopeIsAskedOncePerHostUntilItIsForgotten and
   // aFailedReAskAfterAScopeChangeAsksEveryHostAgain test the model reading the store and asking Burp's scope; the
   // backend fills marks.inScope from the scope selected in Caido.
-  // not ported: rowsGiveHostsCsvAndNotChecked, csvQuotesCellsAndDefusesFormulas and theCopiedCsvHasTheOriginalColumnsOnly
-  // test the Swing table's clipboard CSV; the CSV export is Task 11.
-
-  it("aRowsLoginPageIsItsLabel", () => {
-    const store = new Store();
-    checkHost(store, "vpn.example.com", 12, 3, 40, 5, 2, [leak("high")]);
-    notChecked(store, "old.example.com");
-    store.noteLogin("vpn.example.com", FORTI);
-    const rows = viewOf(store);
-    expect(byHost(rows, "vpn.example.com").cells["Login page"]).toBe(
-      "FortiGate SSL VPN",
-    );
-    expect(byHost(rows, "old.example.com").cells["Login page"]).toBe("");
-    expect(byHost(rows, "vpn.example.com").cells.Change).toBe("new");
-  });
+  // The four copied-CSV tests are ported in copy-csv.test.ts and start-here.test.ts.
 
   it("theTriageColumnShowsTheStatusAndTheNoteIsItsTooltip", () => {
     const store = new Store();
@@ -310,8 +293,10 @@ describe("columns", () => {
     expect(rows[1]!.cells["Latest breach"]).toBe("");
     expect(rows[2]!.cells["Latest breach"]).toBe("");
     expect(rows[0]!.sort["Latest breach"]).toBe("2024-03");
-    expect(rows[0]!.tooltip["Latest breach"]).toContain(
-      "Breach sources: Stealer Logs 12 (2024-03); <html><img src=x> 3 (2012); No date 1 (no date). Newer leaks may exist: not every record is dated.",
+    expect(sourcesText(store.host("clean.example.com")!)).toBeUndefined();
+    expect(rows[0]!.tooltip["Latest breach"]).toBe(
+      "Breach sources: Stealer Logs 12 (2024-03); <html><img src=x> 3 (2012); No date 1 (no date). Newer leaks may exist: not every record is dated. " +
+        "Infostealer records and some sources carry no date, so an empty date does not mean an old leak.",
     );
   });
 
@@ -325,6 +310,11 @@ describe("columns", () => {
     const rows = viewOf(store, marks);
     expect(leaksOutOfScope(rows)).toBe(1);
     expect(leaksOutOfScope(viewOf(store))).toBe(0);
+    // The count stays under the In scope filter: it is taken over the whole domain, not the shown rows.
+    const shownRows = shown(store, "IN_SCOPE", "", { marks, scopeSet: true });
+    expect(hostsOf(shownRows)).toEqual(["a.example.com"]);
+    expect(leaksOutOfScope(rows)).toBe(1);
+    expect(failedHosts(rows)).toEqual(["d.example.com"]);
   });
 
   // not ported: anUnchangedRefreshFiresNothing counts Swing TableModelEvents.
@@ -483,7 +473,8 @@ describe("columns", () => {
     expect(COLUMNS[2]).toBe("Type");
   });
 
-  it("findingsAndTrafficShowWhenKnownAndStayBlankOtherwise", () => {
+  // Burp issues are Findings here (the counts of other Caido reporters), so the Java names are kept with the column renamed.
+  it("burpIssuesAndTrafficShowWhenKnownAndStayBlankOtherwise", () => {
     const store = new Store();
     for (const h of ["a", "b", "c"]) {
       checkHost(store, `${h}.example.com`, 1, 0, 0, 0, 0, [leak("high")]);
@@ -501,7 +492,7 @@ describe("columns", () => {
     expect(rows.map((r) => r.sort.Traffic)).toEqual([1, 0, -1]);
   });
 
-  it("theLeaksAndCaidoFindingsFilterNeedsBothAndTheLeaksNoTrafficFilterNeedsKnownNoTraffic", () => {
+  it("theLeaksAndBurpFindingsFilterNeedsBothAndTheLeaksNoTrafficFilterNeedsKnownNoTraffic", () => {
     const store = new Store();
     for (const h of ["a", "b", "c"]) {
       checkHost(store, `${h}.example.com`, 1, 0, 0, 0, 0, [leak("high")]);

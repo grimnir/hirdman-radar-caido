@@ -98,13 +98,19 @@ function keeps(f: ShowFilter, v: RowView): boolean {
   }
 }
 
-/** The rows the filter and the search keep, in the order they came. An unknown scope counts as in scope. */
+/** The rows the filter and the search keep, in the order they came. An unknown scope, or none selected (`scopeSet` false), counts as in scope. */
 export function filterRows(
   rows: readonly RowView[],
   show: ShowFilter,
   q: RowQuery,
+  scopeSet = true,
 ): RowView[] {
-  return rows.filter(
-    (v) => keeps(show, v) && q.matches(v.result, v.inScope !== false),
-  );
+  return rows.filter((v) => {
+    // Without a selected scope every row is in scope, whatever the row says.
+    const inScope = !scopeSet || v.inScope !== false;
+    return (
+      keeps(show, scopeSet ? v : { ...v, inScope: undefined }) &&
+      q.matches(v.result, inScope)
+    );
+  });
 }

@@ -81,6 +81,15 @@ export interface RowView {
   readonly nowMs: number;
 }
 
+/** Java sorts the Type column by importance, not by letters. */
+const TYPE_IMPORTANCE = [
+  "",
+  "Other",
+  "API/dev",
+  "Business systems",
+  "Remote access",
+];
+
 const NO_DATE_NOTE =
   "Infostealer records and some sources carry no date, so an empty date does not mean an old leak.";
 
@@ -164,7 +173,10 @@ export function rowView(
   r: HostResult,
   marks: RowMarks,
   nowMs: number,
+  scopeSet = true,
 ): RowView {
+  // Without a selected scope the marks' scope is ignored: the cell is empty and the row counts as in scope everywhere.
+  const inScope = scopeSet ? marks.inScope : undefined;
   const latest = latestBreach(r) ?? "";
   const day = breachDay(latest === "" ? undefined : latest);
   const recent = isRecentBreach(day, cutoffDay(nowMs, RECENT_MONTHS));
@@ -185,7 +197,7 @@ export function rowView(
     Host: r.host,
     Type: type,
     Risk: riskLabel(risk),
-    Scope: marks.inScope === undefined ? "" : marks.inScope ? "in" : "out",
+    Scope: inScope === undefined ? "" : inScope ? "in" : "out",
     Infostealer: count(r, r.stealer),
     Work: count(r, r.work),
     "Host logins": count(r, r.personal),
@@ -201,9 +213,10 @@ export function rowView(
   const sort: Record<ColumnId, number | string> = {
     Start: attackRank(points),
     Host: r.host,
-    Type: type,
+    Type: TYPE_IMPORTANCE.indexOf(type),
     Risk: RISKS.indexOf(risk),
-    Scope: flag(marks.inScope),
+    // Java sorts the "in" and "out" texts by code point, a blank first.
+    Scope: inScope === undefined ? -1 : inScope ? 0 : 1,
     Infostealer: n(r.stealer),
     Work: n(r.work),
     "Host logins": n(r.personal),
@@ -223,7 +236,7 @@ export function rowView(
     tooltip: {},
     risk,
     result: r,
-    inScope: marks.inScope,
+    inScope,
     findings: marks.findings,
     traffic: marks.traffic,
     points,
@@ -253,6 +266,13 @@ export function freshBreach(v: RowView, show: ShowFilter): boolean {
     v.breachDay,
     cutoffDay(v.nowMs, months > 0 ? months : RECENT_MONTHS),
   );
+}
+
+/** Hosts of the rows whose check failed (Retry takes them), whatever the filter. */
+export function failedHosts(rows: readonly RowView[]): string[] {
+  return rows
+    .filter((v) => v.result.status === "NOT_CHECKED")
+    .map((v) => v.host);
 }
 
 /** Hosts with leaks that Caido's scope leaves out, whatever the filter. */
