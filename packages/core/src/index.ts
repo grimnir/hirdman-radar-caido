@@ -396,3 +396,43 @@ export {
   triageItems,
 } from "./view/triage-actions";
 export { LINK_ACTIONS, type LinkAction, type ViewLink } from "./view/view-link";
+export {
+  type AddedHeaders,
+  classifyAddedHeaders,
+  TRANSPORT_HEADERS,
+} from "./traffic/credential-headers";
+export {
+  type HarvestCaps,
+  HARVEST_CAPS,
+  HostHarvest,
+} from "./traffic/host-harvest";
+export {
+  HistoryMarks,
+  HIGHLIGHT_HIGH,
+  HIGHLIGHT_MEDIUM,
+  HIGHLIGHT_NOTE,
+  highlightColor,
+  highlightCounts,
+  type HighlightMark,
+  highlightMark,
+  highlightNote,
+} from "./traffic/highlight";
+export { HostTraffic, type StepOutcome } from "./traffic/host-traffic";
+export {
+  LOGIN_WATCH_CAPS,
+  LoginWatch,
+  type LoginWatchCaps,
+  MAX_SEEN_BODY,
+  type SeenResponse,
+} from "./traffic/login-watch";
+export {
+  BATCH_EVERY_MS,
+  NewHostBatcher,
+  type NewHostBatcherOptions,
+  SKIP_CHECKED_WITHIN_MS,
+} from "./traffic/new-host-batcher";
+export {
+  type TrafficCheck,
+  type TrafficDeps,
+  TrafficWatcher,
+} from "./traffic/traffic-watcher";

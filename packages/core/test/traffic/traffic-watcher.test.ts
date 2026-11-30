@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  type JobState,
+  NewHostBatcher,
+  type TrafficCheck,
+  TrafficWatcher,
+} from "../../src/index";
+import { TestClock } from "../fakes/test-clock";
+
+const T0 = Date.parse("2026-11-17T12:00:00Z");
+const MIN = 60_000;
+
+interface FakeCheck extends TrafficCheck {
+  state: JobState;
+}
+
+function setup() {
+  const clock = new TestClock(T0);
+  const state = { enabled: true, paused: false };
+  const checks: FakeCheck[] = [];
+  const waiting: boolean[] = [];
+  let scopeAsked = 0;
+  let pausedAsked = 0;
+  const errors: unknown[] = [];
+  const watcher: TrafficWatcher = new TrafficWatcher(
+    {
+      enabled: () => state.enabled,
+      paused: () => {
+        pausedAsked++;
+        return state.paused;
+      },
+      queueCheck: (hosts) => {
+        const c: FakeCheck = { state: "WAITING", hosts: [...hosts] };
+        checks.push(c);
+        return c;
+      },
+      waiting: (w) => waiting.push(w),
+    },
+    (flush) =>
+      new NewHostBatcher(clock, flush, { onError: (e) => errors.push(e) }),
+  );
+  return {
+    clock,
+    state,
+    checks,
+    waiting,
+    errors,
+    watcher,
+    scopeAsked: () => scopeAsked,
+    pausedAsked: () => pausedAsked,
+    request: (host: string, inScope: boolean) =>
+      watcher.noteRequest(host, () => {
+        scopeAsked++;
+        return inScope;
+      }),
+    hostsOf: () => checks.map((c) => c.hosts),
+  };
+}
+
+describe("TrafficWatcher", () => {
+  it("in scope hosts become one host check", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.request("b.example.com", true);
+    s.request("c.example.com", false);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com", "b.example.com"]]);
+  });
+
+  it("off collects and queues nothing", async () => {
+    const s = setup();
+    s.state.enabled = false;
+    s.request("a.example.com", true);
+    s.state.enabled = true;
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+    expect(s.scopeAsked()).toBe(0);
+  });
+
+  it("turning off drops what was collected", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.enabled = false;
+    await s.clock.advance(MIN);
+    s.state.enabled = true;
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+  });
+
+  it("nothing new queues nothing", async () => {
+    const s = setup();
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+  });
+
+  it("new hosts wait while the last traffic check is unfinished", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    s.request("b.example.com", true);
+    await s.clock.advance(MIN);
+    // a check waiting for the hourly limit does not pile up others
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+    const first = s.checks[0];
+    if (first === undefined) throw new Error("no check");
+    first.state = "FAILED";
+    await s.clock.advance(MIN);
+    // the first check failed, so its host goes out again with the new one
+    expect(s.hostsOf()).toEqual([
+      ["a.example.com"],
+      ["b.example.com", "a.example.com"],
+    ]);
+  });
+
+  it("a finished check keeps its hosts out for a day", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    const first = s.checks[0];
+    if (first === undefined) throw new Error("no check");
+    first.state = "DONE";
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+  });
+
+  it("a cancelled traffic check is not sent again until its hosts show up", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    const first = s.checks[0];
+    if (first === undefined) throw new Error("no check");
+    first.state = "CANCELLED";
+    await s.clock.advance(MIN);
+    expect(s.checks).toHaveLength(1);
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"], ["a.example.com"]]);
+  });
+
+  it("a host noted once is not asked about scope again until the next drain", async () => {
+    const s = setup();
+    for (let i = 0; i < 5; i++) s.request("a.example.com", true);
+    expect(s.scopeAsked()).toBe(1);
+    await s.clock.advance(MIN);
+    s.request("a.example.com", true);
+    expect(s.scopeAsked()).toBe(2);
+  });
+
+  it("out of scope requests are asked each time", async () => {
+    // Scope can depend on the path, so a host seen out of scope once may be in scope on its next request.
+    const s = setup();
+    s.request("a.example.com", false);
+    s.request("a.example.com", true);
+    expect(s.scopeAsked()).toBe(2);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+  });
+
+  it("while paused nothing is sent and the hosts stay for the next drain", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.paused = true;
+    await s.clock.advance(MIN);
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+    // the page hears of the wait once
+    expect(s.waiting).toEqual([true]);
+    s.state.paused = false;
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+    expect(s.waiting).toEqual([true, false]);
+  });
+
+  it("the wait is not shown while the watch is off and its state is not asked then", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.enabled = false;
+    s.state.paused = true;
+    await s.clock.advance(MIN);
+    expect(s.waiting).toEqual([]);
+    expect(s.pausedAsked()).toBe(0);
+  });
+
+  it("the noted set starts over past its cap", () => {
+    const s = setup();
+    for (let i = 0; i <= TrafficWatcher.MAX_NOTED; i++)
+      s.request(`h${i}.example.com`, true);
+    const before = s.scopeAsked();
+    s.request("h0.example.com", true);
+    expect(s.scopeAsked()).toBe(before + 1);
+  });
+
+  it("a request without a host is ignored", () => {
+    const s = setup();
+    s.watcher.noteRequest(undefined, () => true);
+    s.watcher.noteRequest("", () => true);
+    expect(s.scopeAsked()).toBe(0);
+  });
+
+  // not ported: extensionTrafficIsIgnored, intruderScannerAndSequencerRequestsAreNotNoted, intruderAndScannerResponsesAreNotLookedAt,
+  // sequencerResponsesAreNotLookedAt, burpAiResponsesAreNotLookedAtButItsHostsAreNoted, everyHostBurpSendsToIsReportedExceptTheExtensions
+  // (Burp's ToolType; the Caido adapter decides which requests reach noteRequest and seen)
+  // not ported: aFailedDrainIsLoggedAndTheWatcherGoesOn, aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce,
+  // aRequestThatCannotBeReadStillPassesAndIsLoggedOnce, aFailingListenerNeverStopsARequest (Burp thread error log; flush errors
+  // go to the batcher's onError, tested in new-host-batcher.test.ts)
+  // not ported: aRadarCall*, onlyTheRadarsOwnCallsToItsServerAreDropped, theServerUrlOfTheMomentDecides*, anIpv6ServerUrl*,
+  // theOwnRequestsThatAreDroppedAreNotReported, theHeadersTheClientSendsNeverMakeItsOwnCallDropped (OwnRequests plumbing of Task 17;
+  // its credential rule is classifyAddedHeaders, tested in credential-headers.test.ts)
+  // not ported: responsesAreLookedAtExceptTheRadarsOwnAndPassUnchanged, requestsPassUnchanged, startAndCloseRunTheTimer,
+  // aWatcherClosedBeforeItStartedNeverStarts (HttpHandler return values and the shared Burp timer; the batcher's own timer is on the Clock)
+});
