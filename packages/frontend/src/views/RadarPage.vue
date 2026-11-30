@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { RowView } from "core";
 import Button from "primevue/button";
-import { ref } from "vue";
+import { ref, watch } from "vue";
 
 import DetailsPane from "@/components/DetailsPane.vue";
 import FooterLine from "@/components/FooterLine.vue";
@@ -19,6 +19,27 @@ const s = radar.state;
 const selection = ref<RowView[]>([]);
 const table = ref<InstanceType<typeof ResultsTable>>();
 const details = ref<InstanceType<typeof DetailsPane>>();
+
+// The selected hosts are shared with the commands and shortcuts, and "Show in Hirdman Radar" selects from outside.
+const sameHosts = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((h, i) => h === b[i]);
+watch(selection, (rows) => {
+  const hosts = rows.map((v) => v.host);
+  if (!sameHosts(hosts, s.selected)) s.selected = hosts;
+});
+watch(
+  () => s.selected,
+  (hosts) => {
+    if (
+      sameHosts(
+        hosts,
+        selection.value.map((v) => v.host),
+      )
+    )
+      return;
+    selection.value = hosts.flatMap((h) => s.rows.get(h) ?? []);
+  },
+);
 </script>
 
 <template>

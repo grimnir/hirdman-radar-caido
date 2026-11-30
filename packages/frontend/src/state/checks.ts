@@ -10,7 +10,7 @@ import {
 
 import type { Radar } from "./radar-state";
 
-import { restQuestion } from "@/texts";
+import { restQuestion, scopeNothing, scopeQuestion } from "@/texts";
 
 /** The toast when a host check was refused or could not be queued. */
 const CHECK_FAILED = "The hosts could not be checked";
@@ -127,4 +127,42 @@ export async function checkStale(
   const limits = await radar.limitsNow();
   if (radar.state.private) return;
   radar.confirm(limitsAgain(hosts.length, limits), send);
+}
+
+/**
+ * Port of Java ScopeCheckButton: the plan is read first, and nothing is sent before the user agrees. The question is
+ * always asked, however few hosts: the plan comes from requests the user did not pick. A Private project sends nothing,
+ * so nothing is read either.
+ */
+export async function checkInScope(radar: Radar): Promise<void> {
+  if (radar.state.private) return;
+  let plan;
+  try {
+    plan = await radar.sdk.backend.checkInScope();
+  } catch (e) {
+    radar.sdk.window.showToast(
+      `HTTP History could not be read: ${e instanceof Error ? e.message : String(e)}`,
+      { variant: "error" },
+    );
+    return;
+  }
+  const texts = {
+    hosts: plan.hosts.length,
+    recent: plan.recent,
+    internal: plan.internal,
+    ...(plan.hostsLeft === undefined ? {} : { hostsLeft: plan.hostsLeft }),
+    ...(plan.requestsLeftOut === true
+      ? { requestsLeftOut: true as const }
+      : {}),
+  };
+  if (plan.hosts.length === 0) {
+    radar.sdk.window.showToast(scopeNothing(texts), { variant: "info" });
+    return;
+  }
+  const hosts = [...plan.hosts];
+  radar.confirm(scopeQuestion(texts), () => {
+    void radar.attempt(CHECK_FAILED, () =>
+      radar.sdk.backend.checkHosts(hosts, false),
+    );
+  });
 }

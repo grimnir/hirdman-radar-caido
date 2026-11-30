@@ -11,6 +11,11 @@ import {
   ref,
 } from "vue";
 
+import { registerCommands } from "./caido/commands";
+import { registerMenus } from "./caido/menus";
+import { followScope } from "./caido/scope";
+import { markSitemap } from "./caido/sitemap";
+import { registerViewMode } from "./caido/view-mode";
 import { PAGE_PATH, type Radar, useRadarState } from "./state/radar-state";
 import "./styles/index.css";
 import type { FrontendSDK } from "./types";
@@ -69,6 +74,14 @@ export const init = (sdk: FrontendSDK) => {
   sdk.sidebar.registerItem("Hirdman Radar", PAGE_PATH, {
     icon: "fas fa-satellite-dish",
   });
+
+  // Caido-wide entry points: the context menus, the commands with the palette and shortcuts, the scope Caido has
+  // selected, the marks in the site map and the request view tab.
+  registerMenus(sdk);
+  registerCommands(radar);
+  followScope(radar);
+  markSitemap(radar);
+  registerViewMode(radar);
 
   sdk.settings.addToSlot(PLUGINS_SECTION, {
     type: "Custom",

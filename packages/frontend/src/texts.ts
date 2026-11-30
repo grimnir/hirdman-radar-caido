@@ -420,3 +420,52 @@ export const triageNoteLabel = (single: boolean): string =>
   single ? "Note, kept in this project only" : "Each host keeps its own note.";
 export const triageCounter = (n: number, max: number): string =>
   `${n} of ${max}`;
+
+/*
+ * Caido-wide entry points. Burp's names stay (RadarMenu, RadarHotKeys); Caido has no submenus, so the "Find subdomains
+ * and check for leaks" list of domains becomes the one command for the domain of the first host. Burp's "Show in
+ * Hirdman Radar tab" is "Show in Hirdman Radar": Caido's page is not a tab.
+ */
+export const CMD_CHECK = "Check hosts for leaks";
+export const CMD_FIND = "Find and check domain of this host";
+export const CMD_SHOW = "Show in Hirdman Radar";
+export const CMD_IMPORT = "Import JSON";
+export const CMD_SETTINGS = "Hirdman Radar settings";
+export const CMD_PRIVATE = "Private project";
+
+/** Why a command that sends host names did nothing; Burp's RadarHotKeys.PRIVATE. */
+export const PRIVATE_REFUSED =
+  "Private project: nothing is sent to the radar server.";
+
+/** A check command got no host name to send (nothing selected, or only IP addresses). */
+export const NO_HOSTS = "No host name to check in the selection.";
+
+/** The command that checks the domain of a host, once the job is queued. */
+export const findQueued = (domain: string): string =>
+  `Hirdman Radar: find and check of ${domain} is queued.`;
+
+/** The Private project command's toast. */
+export const privateNow = (on: boolean): string =>
+  on
+    ? "Private project is on: nothing is sent to the radar server."
+    : "Private project is off.";
+
+/** The request view mode's label, as Burp's "Hirdman Radar" editor tab. */
+export const VIEW_LABEL = "Hirdman Radar";
+/** The view mode's buttons and notes, from Burp's RadarEditor. */
+export const VIEW_CHECK = "Check this host";
+export const VIEW_CHECK_TIP =
+  "Sends this host to the radar server now, even if it was checked in the last 24 h.";
+export const VIEW_PRIVATE =
+  "Private project is ticked in the Hirdman Radar page, so nothing is sent to the server.";
+export const VIEW_QUEUED =
+  "Queued. The result shows here and in the Hirdman Radar page.";
+export const VIEW_SHOW = "Show in Hirdman Radar";
+
+/** The site map indicator's description. */
+export const siteMapNote = (risk: "HIGH" | "MEDIUM"): string =>
+  `Hirdman Radar: ${risk === "HIGH" ? "high" : "medium"} risk`;
+
+/** A command ran before the opened project's results arrived: whether it is Private is not known yet. */
+export const NOT_LOADED =
+  "Hirdman Radar has not loaded this project yet. Try again in a moment.";

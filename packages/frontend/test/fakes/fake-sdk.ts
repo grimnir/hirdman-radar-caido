@@ -100,15 +100,60 @@ export class FakeSdk {
   };
   /** The files put into Caido's Files. */
   readonly files: File[] = [];
+  /** What the plugin registered with Caido: commands by id, palette ids, shortcuts and menu items. */
+  readonly commands = new Map<
+    string,
+    {
+      name: string;
+      run: (context: unknown) => unknown;
+      when?: (context: unknown) => unknown;
+    }
+  >();
+  readonly palette: string[] = [];
+  readonly shortcuts: { commandId: string; keys: string[] }[] = [];
+  readonly menuItems: { type: string; commandId: string }[] = [];
+  /** The request view modes by the part of Caido they were added to. */
+  readonly viewModes: {
+    where: string;
+    label: string;
+    view: { component: unknown; props?: Record<string, unknown> };
+    when?: (request: unknown) => boolean;
+  }[] = [];
+  /** The Caido scope selected at the top; undefined for "Unset Scope". */
+  scope: { id: string } | undefined;
+  /** The sitemap's root entries, and the indicators the plugin put on them, still shown. */
+  sitemapEntries: { id: string; label: string }[] = [];
+  readonly indicators = new Map<
+    string,
+    { icon: string; description: string }
+  >();
   handlers: Handlers = {
     snapshot: () => snapshot(),
     getOptions: () => snapshot().options,
   };
 
+  private readonly scopeListeners: ((e: {
+    scopeId: string | undefined;
+  }) => void)[] = [];
+  private readonly pageListeners: ((e: {
+    type: string;
+    path: string;
+  }) => void)[] = [];
+  private readonly sitemapListeners: (() => void)[] = [];
   private readonly listeners = new Map<string, ((p: unknown) => void)[]>();
   private readonly projectListeners: ((e: {
     projectId: string | undefined;
   }) => void)[] = [];
+
+  private viewModeSdk(where: string): {
+    addRequestViewMode: (o: never) => void;
+  } {
+    return {
+      addRequestViewMode: (o: never) => {
+        this.viewModes.push({ where, ...(o as object) } as never);
+      },
+    };
+  }
 
   /** Calls of one backend method, as their argument lists. */
   argsOf(method: keyof RadarApi): (readonly unknown[])[] {
@@ -117,6 +162,23 @@ export class FakeSdk {
 
   emit<K extends keyof RadarEvents>(event: K, payload: RadarEvents[K]): void {
     for (const l of this.listeners.get(event) ?? []) l(payload);
+  }
+
+  /** Caido's scope chooser at the top: another scope, or undefined for "Unset Scope". */
+  changeScope(scopeId: string | undefined): void {
+    this.scope = scopeId === undefined ? undefined : { id: scopeId };
+    for (const l of this.scopeListeners) l({ scopeId });
+  }
+
+  /** Caido shows another page. */
+  changePage(path: string): void {
+    for (const l of this.pageListeners) l({ type: "Plugin", path });
+  }
+
+  /** The sitemap's entries changed (traffic added some). */
+  changeSitemap(entries: { id: string; label: string }[]): void {
+    this.sitemapEntries = entries;
+    for (const l of this.sitemapListeners) l();
   }
 
   changeProject(projectId: string | undefined): void {
@@ -179,8 +241,84 @@ export class FakeSdk {
         goTo: (route: unknown) => {
           this.goTo.push(route);
         },
+        onPageChange: (cb: (e: { type: string; path: string }) => void) => {
+          this.pageListeners.push(cb);
+          return {
+            stop: () => {
+              this.pageListeners.splice(this.pageListeners.indexOf(cb), 1);
+            },
+          };
+        },
       },
+      commands: {
+        register: (
+          id: string,
+          o: {
+            name: string;
+            run: (context: unknown) => unknown;
+            when?: (context: unknown) => unknown;
+          },
+        ) => {
+          this.commands.set(id, o);
+        },
+      },
+      commandPalette: {
+        register: (id: string) => {
+          this.palette.push(id);
+        },
+      },
+      shortcuts: {
+        register: (commandId: string, keys: string[]) => {
+          this.shortcuts.push({ commandId, keys });
+        },
+      },
+      menu: {
+        registerItem: (item: { type: string; commandId: string }) => {
+          this.menuItems.push(item);
+        },
+      },
+      scopes: {
+        getCurrentScope: () => this.scope,
+        onCurrentScopeChange: (
+          cb: (e: { scopeId: string | undefined }) => void,
+        ) => {
+          this.scopeListeners.push(cb);
+          return {
+            stop: () => {
+              this.scopeListeners.splice(this.scopeListeners.indexOf(cb), 1);
+            },
+          };
+        },
+      },
+      sitemap: {
+        getTreeEntries: () => this.sitemapEntries,
+        onEntryChildStateUpdate: (cb: () => void) => {
+          this.sitemapListeners.push(cb);
+          return {
+            stop: () => {
+              this.sitemapListeners.splice(
+                this.sitemapListeners.indexOf(cb),
+                1,
+              );
+            },
+          };
+        },
+        addEntryIndicator: (
+          id: string,
+          o: { icon: string; description: string },
+        ) => {
+          this.indicators.set(id, o);
+          return { remove: () => this.indicators.delete(id) };
+        },
+        addRequestViewMode: (o: never) => {
+          this.viewModes.push({ where: "sitemap", ...(o as object) } as never);
+        },
+      },
+      httpHistory: this.viewModeSdk("httpHistory"),
+      automate: this.viewModeSdk("automate"),
+      findings: this.viewModeSdk("findings"),
       replay: {
+        ...this.viewModeSdk("replay"),
         getCollections: () => this.replay.collections,
         createCollection: (name: string) => {
           const c = { id: `c${this.replay.collections.length + 1}`, name };

@@ -1,6 +1,7 @@
 import {
   DEFAULT_OPTIONS,
   type Limits,
+  normalize,
   type Options,
   rowView,
   type RowView,
@@ -61,6 +62,11 @@ interface RadarState {
   /** The results table's Show chooser and search text; a link of the done line sets them. */
   show: ShowFilter;
   search: string;
+  /**
+   * The hosts selected in the results table. The page writes it as the user selects; "Show in Hirdman Radar" writes it
+   * to select hosts from outside, and the page follows. The shortcuts and commands act on it.
+   */
+  selected: string[];
   /** The Rescan box of the toolbar; the done line's "find again with Rescan" ticks it. */
   rescan: boolean;
   /**
@@ -108,6 +114,13 @@ export interface Radar {
   closeTriage(): void;
   /** Shows the settings on the plugin page, from anywhere in Caido. */
   openSettings(): void;
+  /** Goes to the plugin page; what it shows stays as it was. */
+  open(): void;
+  /**
+   * "Show in Hirdman Radar": goes to the results and selects the hosts that have a row there, in the domain of the first
+   * of them. Hosts without a row are ignored; the page opens anyway.
+   */
+  reveal(hosts: readonly string[]): void;
   /** Stops listening to the backend and to Caido. */
   stop(): void;
 }
@@ -142,6 +155,7 @@ export function useRadarState(
     domain: undefined,
     show: "ALL",
     search: "",
+    selected: [],
     rescan: false,
     ask: undefined,
     triage: undefined,
@@ -167,6 +181,7 @@ export function useRadarState(
     state.domain = undefined;
     state.show = "ALL";
     state.search = "";
+    state.selected = [];
     state.rescan = false;
     state.ask = undefined;
     state.triage = undefined;
@@ -341,6 +356,29 @@ export function useRadarState(
     },
     openSettings(): void {
       state.view = "settings";
+      sdk.navigation.goTo(PAGE_PATH);
+    },
+    open(): void {
+      sdk.navigation.goTo(PAGE_PATH);
+    },
+    reveal(hosts: readonly string[]): void {
+      const found: RowView[] = [];
+      for (const raw of hosts) {
+        const host = normalize(raw);
+        const v = host === undefined ? undefined : state.rows.get(host);
+        if (v !== undefined && !found.includes(v)) found.push(v);
+      }
+      const first = found[0];
+      if (first !== undefined) {
+        const domain = first.result.domain;
+        state.view = "results";
+        state.domain = domain;
+        state.show = "ALL";
+        state.search = "";
+        state.selected = found
+          .filter((v) => v.result.domain === domain)
+          .map((v) => v.host);
+      }
       sdk.navigation.goTo(PAGE_PATH);
     },
     stop(): void {

@@ -16,6 +16,7 @@ import InputText from "primevue/inputtext";
 import Select from "primevue/select";
 import { computed, ref } from "vue";
 
+import { checkInScope as runScopeCheck } from "@/state/checks";
 import type { Radar } from "@/state/radar-state";
 import {
   CHECK_LABEL,
@@ -34,8 +35,6 @@ import {
   SCOPE_LABEL,
   SCOPE_READING,
   SCOPE_TIP,
-  scopeNothing,
-  scopeQuestion,
 } from "@/texts";
 
 const { radar } = defineProps<{ radar: Radar }>();
@@ -126,41 +125,12 @@ async function scanBaseDomain(): Promise<void> {
   await submit(kind);
 }
 
-/** Port of Java ScopeCheckButton: the plan is read first, and nothing is sent before the user agrees. */
+/** The scope check, with the button saying it is reading while the plan is asked for. */
 async function checkInScope(): Promise<void> {
   if (s.private) return;
   reading.value = true;
   try {
-    let plan;
-    try {
-      plan = await radar.sdk.backend.checkInScope();
-    } catch (e) {
-      radar.sdk.window.showToast(
-        `HTTP History could not be read: ${e instanceof Error ? e.message : String(e)}`,
-        { variant: "error" },
-      );
-      return;
-    }
-    const texts = {
-      hosts: plan.hosts.length,
-      recent: plan.recent,
-      internal: plan.internal,
-      ...(plan.hostsLeft === undefined ? {} : { hostsLeft: plan.hostsLeft }),
-      ...(plan.requestsLeftOut === true
-        ? { requestsLeftOut: true as const }
-        : {}),
-    };
-    if (plan.hosts.length === 0) {
-      radar.sdk.window.showToast(scopeNothing(texts), { variant: "info" });
-      return;
-    }
-    // Always asked, however few hosts: the plan comes from requests the user did not pick.
-    const hosts = [...plan.hosts];
-    radar.confirm(scopeQuestion(texts), () => {
-      void radar.attempt("The hosts could not be checked", () =>
-        radar.sdk.backend.checkHosts(hosts, false),
-      );
-    });
+    await runScopeCheck(radar);
   } finally {
     reading.value = false;
   }
