@@ -1,5 +1,5 @@
 /* eslint-disable compat/compat -- tests run in Node */
-import { type HostResult, ResultStore } from "core";
+import { type HostResult, ResultStore, triage } from "core";
 import { describe, expect, it } from "vitest";
 
 import type { Repo } from "../../src/storage/repo";
@@ -341,6 +341,71 @@ describe("save scheduler", () => {
     expect(calls, "nothing is left to write after it worked").toHaveLength(13);
     expect(await savedHosts(s, P1)).toEqual([a!.host]);
   });
+
+  it("while a job runs a domain is written at most every five minutes, once a second in Caido", async () => {
+    // Burp held a domain back for 5 minutes while a job ran; a row upsert is cheap, so Caido keeps its 1 s pace.
+    const s = await setup();
+    const { calls } = spy(s.repo);
+    const saves = new SaveScheduler(s.repo, s.clock);
+    const live = new ResultStore();
+    for (let i = 0; i < 30; i++) {
+      saves.rowsChanged(
+        P1,
+        [apply(live, "example.com", plainCheck(`h${i}.example.com`))],
+        [],
+      );
+      await s.clock.advance(100);
+      await idle();
+    }
+    expect(calls, "the first write of a domain is not held back").toHaveLength(
+      3,
+    );
+    await s.clock.advance(1000);
+    await idle();
+    expect(calls).toHaveLength(3);
+    expect(calls.flatMap((c) => c.hosts)).toHaveLength(30);
+    expect(await savedHosts(s, P1)).toHaveLength(30);
+  });
+
+  it("while a job runs two hundred changed rows are written at once", async () => {
+    const s = await setup();
+    const { calls } = spy(s.repo);
+    const saves = new SaveScheduler(s.repo, s.clock);
+    saves.rowsChanged(P1, rows(200), []);
+    await s.clock.advance(SAVE_DELAY_MS);
+    await idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.hosts).toHaveLength(200);
+  });
+
+  it("a triage change is written at once while a job runs and other domains still wait", async () => {
+    // Caido: a triage waits at most SAVE_DELAY_MS like every change; the job's other rows go in the same write.
+    const s = await setup();
+    const { calls } = spy(s.repo);
+    const saves = new SaveScheduler(s.repo, s.clock);
+    const live = new ResultStore();
+    const a = apply(live, "example.com", plainCheck("a.example.com"));
+    const x = apply(live, "other.org", plainCheck("x.other.org"));
+    saves.rowsChanged(P1, [a, x], []);
+    await s.clock.advance(SAVE_DELAY_MS);
+    await idle();
+    live.triage(["a.example.com"], () => triage("DONE", "Checked by hand."));
+    saves.rowsChanged(P1, [live.host("a.example.com")!], []);
+    await s.clock.advance(SAVE_DELAY_MS);
+    await idle();
+    expect(calls[1]).toEqual({
+      projectId: P1,
+      hosts: ["a.example.com"],
+      removed: [],
+    });
+    expect(
+      (await reopen(s).loadProject(P1)).store.host("a.example.com")?.triage,
+    ).toEqual(triage("DONE", "Checked by hand."));
+  });
+
+  // not ported: theLimitsDuringAJobAreFiveMinutesAndTwoHundredRows, Caido has no job throttle (SAVE_DELAY_MS is pinned above)
+  // not ported: saveNowGoesThroughTheTimerWhenItRuns, Burp's timer thread; flush runs on the caller's promise
+  // not ported: closeSavesWhatIsPendingAndStopsTheTimer, Caido has no unload event; flush is what a project switch calls
 
   it("a failure of one project does not hold back another", async () => {
     const s = await setup();

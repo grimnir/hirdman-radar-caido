@@ -1,3 +1,4 @@
+/* eslint-disable compat/compat -- tests run in Node */
 import { describe, expect, it } from "vitest";
 
 import { ProjectSwitch } from "../../src/services/project-state";
@@ -96,5 +97,69 @@ describe("project state", () => {
       "Hirdman Radar: a listener of the Private switch failed",
       "Hirdman Radar: a listener of the Private switch failed",
     ]);
+  });
+
+  it("ticking Private while the project's switch is loading keeps it ticked", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    const heard: boolean[] = [];
+    states.addListener((_, v) => heard.push(v));
+    const loading = states.load(P1);
+    const ticking = states.setPrivate(P1, true);
+    expect(states.isPrivate(P1)).toBe(true);
+    await Promise.all([loading, ticking]);
+    expect(states.isPrivate(P1)).toBe(true);
+    expect(heard).toEqual([true]);
+    expect((await s.repo.projectState(P1)).private).toBe(true);
+  });
+
+  it("a load started after a tick reads the ticked switch", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    await states.load(P1);
+    const ticking = states.setPrivate(P1, true);
+    const loading = states.load(P1);
+    expect(states.isPrivate(P1)).toBe(true);
+    await Promise.all([ticking, loading]);
+    expect(states.isPrivate(P1)).toBe(true);
+  });
+
+  it("unticking Private during a load keeps the newest choice", async () => {
+    const s = await setup();
+    await s.repo.setProjectState(P1, { private: true });
+    const states = new ProjectSwitch(s.repo);
+    const loading = states.load(P1);
+    const unticking = states.setPrivate(P1, false);
+    await Promise.all([loading, unticking]);
+    expect(states.isPrivate(P1)).toBe(false);
+    expect((await s.repo.projectState(P1)).private).toBe(false);
+  });
+
+  it("a set on a project not loaded yet is a change only when the saved switch differs", async () => {
+    const s = await setup();
+    await s.repo.setProjectState(P1, { private: true });
+    const states = new ProjectSwitch(s.repo);
+    const heard: [string, boolean][] = [];
+    states.addListener((projectId, v) => heard.push([projectId, v]));
+    await states.setPrivate(P1, true);
+    await states.setPrivate(P2, false);
+    expect(heard, "both already held that value").toEqual([]);
+    await states.setPrivate(P2, true);
+    expect(heard).toEqual([[P2, true]]);
+  });
+
+  it("quick sets on a project not loaded yet are heard in order and end as the last one", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    const heard: boolean[] = [];
+    states.addListener((_, v) => heard.push(v));
+    await Promise.all([
+      states.setPrivate(P1, true),
+      states.setPrivate(P1, false),
+      states.setPrivate(P1, true),
+    ]);
+    expect(heard).toEqual([true, false, true]);
+    expect(states.isPrivate(P1)).toBe(true);
+    expect((await s.repo.projectState(P1)).private).toBe(true);
   });
 });

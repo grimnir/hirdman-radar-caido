@@ -18,8 +18,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { TestClock } from "../../../core/test/fakes/test-clock";
-import type { Db } from "../../src/storage/db";
 import { type FindingRecord, Repo } from "../../src/storage/repo";
+import { SaveScheduler } from "../../src/storage/save-scheduler";
 import { migrate } from "../../src/storage/schema";
 import { NodeDb, NodePool } from "../fakes/node-db";
 
@@ -515,11 +515,64 @@ describe("repo", () => {
     const s = await setup();
     const live = new ResultStore();
     const a = apply(live, "example.com", plainCheck("a.example.com"));
+    live.recordCheck("example.com", Date.parse("2026-11-01T10:00:00Z"));
     await s.repo.saveRows(P1, [a], []);
+    await s.repo.saveDomain(
+      P1,
+      "example.com",
+      CARD,
+      live.history("example.com"),
+      SAVED_SCAN,
+    );
     live.remove(["a.example.com"]);
     await s.repo.saveRows(P1, [], ["a.example.com"]);
     expect(s.db.rows("hosts")).toEqual([]);
-    expect((await reopen(s).loadProject(P1)).store.all()).toEqual([]);
+    expect(s.db.rows("domains")).toEqual([]);
+    const { store } = await reopen(s).loadProject(P1);
+    expect(store.all()).toEqual([]);
+    expect(store.card("example.com")).toBeUndefined();
+    expect(store.history("example.com")).toEqual(DOMAIN_HISTORY_EMPTY);
+    expect(await s.repo.savedScan(P1, "example.com")).toBeUndefined();
+  });
+
+  it("a domain that keeps a row keeps its card, also when a removal and a new row come in one save", async () => {
+    const s = await setup();
+    const live = new ResultStore();
+    const a = apply(live, "example.com", plainCheck("a.example.com"));
+    const b = apply(live, "example.com", plainCheck("b.example.com"));
+    await s.repo.saveRows(P1, [a, b], []);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    await s.repo.saveRows(P1, [], ["a.example.com"]);
+    expect(s.db.rows("domains")).toHaveLength(1);
+    const c = apply(live, "example.com", plainCheck("c.example.com"));
+    await s.repo.saveRows(P1, [c], ["b.example.com"]);
+    expect(s.db.rows("domains")).toHaveLength(1);
+    expect((await reopen(s).loadProject(P1)).store.card("example.com")).toEqual(
+      CARD,
+    );
+  });
+
+  it("a domain whose last host moved to another domain loses its card", async () => {
+    const s = await setup();
+    const live = new ResultStore();
+    const a = apply(live, "example.com", plainCheck("a.example.com"));
+    await s.repo.saveRows(P1, [a], []);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    await s.repo.saveDomain(P1, "other.org", CARD);
+    await s.repo.saveRows(P1, [{ ...a, domain: "a.example.com" }], []);
+    expect(s.db.rows("domains").map((r) => r["domain"])).toEqual(["other.org"]);
+  });
+
+  it("a removal in one project leaves the card of the same domain in another", async () => {
+    const s = await setup();
+    const live = new ResultStore();
+    const a = apply(live, "example.com", plainCheck("a.example.com"));
+    await s.repo.saveRows(P1, [a], []);
+    await s.repo.saveRows(P2, [a], []);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    await s.repo.saveDomain(P2, "example.com", CARD);
+    await s.repo.saveRows(P1, [], ["a.example.com"]);
+    expect(s.db.rows("domains").map((r) => r["project_id"])).toEqual([P2]);
   });
 
   it("loads every domain key", async () => {
@@ -641,28 +694,148 @@ describe("repo", () => {
   });
 
   it("a load that fails is reported unblocks and never overwrites what it did not read", async () => {
-    // Caido: the load rejects with the database's error, which the caller logs; it writes nothing.
     const s = await setup();
-    const live = new ResultStore();
+    const saved = new ResultStore();
+    apply(saved, "example.com", plainCheck("a.example.com"));
+    apply(saved, "example.com", plainCheck("b.example.com"));
+    await s.repo.saveRows(P1, saved.all(), []);
+    const kept = s.db.rows("hosts");
+    // The load's read fails once; listing the saved hosts afterwards works.
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("Caido broke")
+        : undefined;
+    const repo = reopen(s);
+    const loaded = await repo.loadProject(P1);
+    expect(
+      loaded.loadFailed,
+      "a failed load does not leave the plugin waiting",
+    ).toBe(true);
+    expect(loaded.store.all()).toEqual([]);
+    expect(s.logs).toEqual([
+      "Hirdman Radar: saved results could not be loaded",
+    ]);
+    expect((s.causes[0] as Error).message).toBe("Caido broke");
+    const saves = new SaveScheduler(repo, s.clock);
+    const live = loaded.store;
+    const a = apply(live, "example.com", plainCheck("a.example.com", 9));
+    const fresh = apply(live, "new.net", plainCheck("a.new.net"));
+    saves.rowsChanged(P1, [a, fresh], []);
+    await saves.flush();
+    expect(s.db.rows("hosts")).toEqual([
+      ...kept,
+      {
+        project_id: P1,
+        host: "a.new.net",
+        domain: "new.net",
+        row_json: rowToJson(fresh),
+      },
+    ]);
+    expect(saves.savingFails(P1)).toBe(true);
+    expect(s.logs[1]).toBe("Hirdman Radar: results could not be saved");
+    const reads = s.db.reads;
+    await saves.flush();
+    await saves.flush();
+    expect(s.db.reads, "a refused host is not read again on every save").toBe(
+      reads,
+    );
+    expect(s.db.rows("hosts").slice(0, 2)).toEqual(kept);
+  });
+
+  it("after a failed load without a list of keys nothing is written", async () => {
+    const s = await setup();
+    const saved = new ResultStore();
     await s.repo.saveRows(
       P1,
-      [apply(live, "example.com", plainCheck("a.example.com"))],
+      [apply(saved, "example.com", plainCheck("a.example.com"))],
       [],
     );
-    const kept = s.db.rows("hosts");
-    const written = s.db.written.length;
-    const broken: Db = {
-      exec: (sql) => s.db.exec(sql),
-      prepare: () => Promise.reject(new Error("Caido broke")),
-    };
-    const repo = new Repo(broken, {
-      clock: s.clock,
-      log: (m) => s.logs.push(m),
-    });
-    await expect(repo.loadProject(P1)).rejects.toThrow("Caido broke");
-    expect(s.db.rows("hosts")).toEqual(kept);
-    expect(s.db.written.length).toBe(written);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    const hosts = s.db.rows("hosts");
+    const domains = s.db.rows("domains");
+    s.db.failReadWhen = () => new Error("Caido broke");
+    const repo = reopen(s);
+    const { store, loadFailed } = await repo.loadProject(P1);
+    expect(loadFailed).toBe(true);
+    s.db.failReadWhen = undefined;
+    const saves = new SaveScheduler(repo, s.clock);
+    saves.rowsChanged(
+      P1,
+      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [],
+    );
+    await saves.flush();
+    await expect(repo.saveDomain(P1, "new.net", CARD)).rejects.toThrow(
+      /could not be loaded/,
+    );
+    expect(s.db.rows("hosts")).toEqual(hosts);
+    expect(s.db.rows("domains")).toEqual(domains);
+    expect(saves.savingFails(P1)).toBe(true);
+    // Another project is not held back.
+    await repo.saveRows(
+      P2,
+      [apply(store, "other.org", plainCheck("x.other.org"))],
+      [],
+    );
+    expect(s.db.rows("hosts")).toHaveLength(2);
   });
+
+  it("a recheck after a load that failed keeps the saved triage and note", async () => {
+    const s = await setup();
+    const before = new ResultStore();
+    apply(before, "example.com", plainCheck("a.example.com"));
+    before.triage(["a.example.com"], () => triage("DONE", "Checked by hand."));
+    await s.repo.saveRows(P1, before.all(), []);
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("database is locked")
+        : undefined;
+    const repo = reopen(s);
+    const { store } = await repo.loadProject(P1);
+    const saves = new SaveScheduler(repo, s.clock);
+    saves.rowsChanged(
+      P1,
+      [apply(store, "example.com", plainCheck("a.example.com", 9), 60_000)],
+      [],
+    );
+    await saves.flush();
+    const again = (await reopen(s).loadProject(P1)).store;
+    expect(again.host("a.example.com")?.triage).toEqual(
+      triage("DONE", "Checked by hand."),
+    );
+  });
+
+  it("after a failed load the card of a saved domain is not overwritten, that of a new one is saved", async () => {
+    const s = await setup();
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("Caido broke")
+        : undefined;
+    const repo = reopen(s);
+    await repo.loadProject(P1);
+    const other = domainCard({ emails: 1 });
+    await expect(repo.saveDomain(P1, "example.com", other)).rejects.toThrow(
+      "the saved results of example.com could not be loaded, so they are not overwritten",
+    );
+    await repo.saveDomain(P1, "new.net", other);
+    const { store } = await reopen(s).loadProject(P1);
+    expect(store.card("example.com")).toEqual(CARD);
+    expect(store.card("new.net")).toEqual(other);
+  });
+
+  it("a load that works returns loadFailed false", async () => {
+    const s = await setup();
+    expect((await s.repo.loadProject(P1)).loadFailed).toBe(false);
+  });
+
+  // not ported: afterAFailedLoadADomainWithOnlyItsOldKeyIsNotWrittenEither, the 0.2 key of a domain is Burp's project file
+  // not ported: afterAFailedLoadTheKeyOf01HoldsBackEveryDomain, the single 0.1 key is Burp's project file
+  // not ported: aStoreListenerThatThrowsOnTheLoadedRowsDoesNotLeaveThePluginLoading, the loaded store has no listeners yet
+  // not ported: aStoreListenerThatThrowsAnErrorOnTheLoadedRowsDoesNotLeaveThePluginLoading, as above (no listeners yet)
 
   it("the cards and histories of domains that could not be read are skipped and logged", async () => {
     const s = await setup();
@@ -703,6 +876,29 @@ describe("repo", () => {
       `Hirdman Radar: the project holds more saved rows than the plugin loads (${MAX_ROWS}), the rest were left out`,
     ]);
   });
+
+  // not ported: domainsAreSavedInTheFormatOf03UnderItsOwnPrefix, Burp's per-domain key prefix; a host is one table row here
+  // not ported: aBlockWhoseHeaderNamesAnotherDomainGivesNoCardAndNoHistory, the domain is the key column, there is no header domain
+  // not ported: domainKeysOf02AreMovedOnceAndThenDeleted, the move of Burp's 0.2 project keys
+  // not ported: theKeyOf01StaysUntilEveryDomainIsWritten, the move of Burp's 0.1 project key
+  // not ported: aKeyOf02GoesOnceItsOwnDomainIsWrittenWhateverHappensToOthers, the move of Burp's 0.2 project keys
+  // not ported: aBlockOf02ThatIsNotCleanIsKeptAsideUnderItsOldNameAndTheRestMoves, Burp's copy set aside under an old key
+  // not ported: anOldBlockOfAnyKindAndSizeIsMovedAsideWhole, Burp's copy set aside under an old key
+  // not ported: anOldBlockBurpWillNotCopyAsideStaysInPlace, Burp's copy set aside under an old key
+  // not ported: aSavedRowOf02ReadAfterTheNewBlockWins, the move of Burp's 0.2 project keys
+  // not ported: theMoveLeavesOtherKeysAlone, the move of Burp's old project keys
+  // not ported: eachDomainIsSavedUnderItsOwnKey, Burp's per-domain keys; per-host rows are pinned by "a saved row reloads equal"
+  // not ported: theOldSingleKeyIsMovedToOneKeyPerDomain, the move of Burp's 0.1 project key
+  // not ported: theOldKeyStaysWhenTheMoveFails, the move of Burp's 0.1 project key
+  // not ported: theOldKeyIsKeptAsideUnderItsOldName, Burp's copy set aside under an old key
+  // not ported: bigUnreadableDataIsNotCopied, no copy is set aside: an unreadable row stays in its own table row
+  // not ported: anOldKeyBurpWillNotDeleteIsLoggedAndTriedOnTheNextTick, the delete of Burp's old project keys
+  // not ported: theMovedDomainsAreMarkedBeforeSavingIsAllowed, the move of Burp's old project keys
+  // not ported: aLoadThatFinishesOnceUnloadHasBegunStartsNothing, Caido has no unload event and no load thread
+  // not ported: unloadDuringTheLoadSavesNothingHalfReadAndStopsTheLoader, Caido has no unload event and no load thread
+  // not ported: unloadWaitsForALoadAboutToFinishAndSavesTheMergedRows, Caido has no unload event and no load thread
+  // not ported: theStoreIsLoadingFromTheStartOfABackgroundLoad, the load is awaited, there is no load thread
+  // not ported: (FormatGoldenTest) projectBlockOf02IsMovedIntoTheSampleRows, the move of Burp's 0.2 project key; its read is ported with the core codec
 
   // --- atomicity: saveRows is one transaction ---
 

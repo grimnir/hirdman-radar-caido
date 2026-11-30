@@ -5,8 +5,8 @@ import type { Repo } from "./repo";
 
 // not ported: ProjectStore's job throttle (a domain written at most every 5 minutes or 200 rows while a job runs) and
 // its urgent triage path. Burp rewrote a whole domain into the project file on each save; here a save upserts only the
-// changed rows, so every change waits at most SAVE_DELAY_MS, triage included. Also not ported: the save listeners and
-// savingFails() the Burp tab read; the log has the failure.
+// changed rows, so every change waits at most SAVE_DELAY_MS, triage included. Also not ported: the save listeners the
+// Burp tab heard; the page can ask savingFails.
 
 /** The most often a project's changed rows are written; a flush writes at once. */
 export const SAVE_DELAY_MS = 1000;
@@ -41,6 +41,10 @@ class RepeatedFailure {
       this.loggedAt = now;
       this.log(`${FAILED}, still failing, ${this.count} times`);
     }
+  }
+
+  failing(): boolean {
+    return this.count > 0;
   }
 
   worked(): void {
@@ -110,6 +114,11 @@ export class SaveScheduler {
         return this.write(projectId);
       })
       .catch((e: unknown) => this.log(FAILED, e));
+  }
+
+  /** Whether the project's last write failed: its results are not all saved. */
+  savingFails(projectId: string): boolean {
+    return this.projects.get(projectId)?.failure.failing() ?? false;
   }
 
   /** Writes what is pending of one project, or of every project, now; resolves once it is written or has failed. */

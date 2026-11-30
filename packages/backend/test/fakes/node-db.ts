@@ -28,6 +28,9 @@ interface NodeDbOptions {
   readonly failWhen?: (sql: string) => Error | undefined;
 }
 
+/** Makes a read whose SQL makes it return an error throw it, as a busy or broken database would. */
+type FailRead = (sql: string) => Error | undefined;
+
 /**
  * node:sqlite's DatabaseSync behind Caido's async Database interface: exec runs a whole script on one connection, and
  * every call settles on a later microtask, as Caido's worker threads do.
@@ -37,6 +40,9 @@ export class NodeDb implements Db {
   /** The SQL of every exec and every run, in order: what the code wrote. */
   readonly written: string[] = [];
   failWhen: ((sql: string) => Error | undefined) | undefined;
+  failReadWhen: FailRead | undefined;
+  /** How many all and get calls ran. */
+  reads = 0;
 
   constructor(options: NodeDbOptions = {}) {
     this.sync = new DatabaseSync(options.path ?? ":memory:");
@@ -45,6 +51,12 @@ export class NodeDb implements Db {
 
   private fail(sql: string): void {
     const e = this.failWhen?.(sql);
+    if (e !== undefined) throw e;
+  }
+
+  private read(sql: string): void {
+    this.reads++;
+    const e = this.failReadWhen?.(sql);
     if (e !== undefined) throw e;
   }
 
@@ -71,10 +83,12 @@ export class NodeDb implements Db {
       },
       all: async <T extends object>(...p: unknown[]) => {
         await Promise.resolve();
+        this.read(sql);
         return st.all(...bindable(p)) as T[];
       },
       get: async <T extends object>(...p: unknown[]) => {
         await Promise.resolve();
+        this.read(sql);
         return st.get(...bindable(p)) as T | undefined;
       },
     };

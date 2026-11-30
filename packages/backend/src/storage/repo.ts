@@ -91,6 +91,15 @@ const ODD_STATE =
 const ODD_FINDING = "Hirdman Radar: a saved finding could not be read in full";
 const ODD_SAVED_SCAN = "Hirdman Radar: a saved scan could not be read";
 const LISTENER_FAILED = "Hirdman Radar: a listener of the results failed";
+const LOAD_FAILED = "Hirdman Radar: saved results could not be loaded";
+
+/** What a failed load leaves untouched: the hosts and domains saved then, or everything of the project. */
+type Hold =
+  | {
+      readonly hosts: ReadonlySet<string>;
+      readonly domains: ReadonlySet<string>;
+    }
+  | "all";
 
 const DEFAULT_STATE: ProjectState = { private: false, runningServerJobs: [] };
 
@@ -275,6 +284,8 @@ export class Repo {
   readonly log: Log;
   readonly findings: FindingStore;
   private readonly clock: Clock;
+  /** Projects whose load failed, with what they held then; see saveRows. */
+  private readonly held = new Map<string, Hold>();
   /** The last write; the next one starts when it has settled, whatever its outcome. */
   // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
   private tail: Promise<unknown> = Promise.resolve();
@@ -319,9 +330,52 @@ export class Repo {
   /**
    * The project's rows, cards and histories in a new store, read before any of the project's jobs start. A row, card or
    * history that does not read is skipped with a line in the log and stays in the database as it is, until the plugin
-   * saves that host or domain again. Writes nothing. Rejects when the database fails.
+   * saves that host or domain again. Writes nothing.
+   *
+   * When the database fails, the load is logged and gives an empty store with `loadFailed`, so the plugin is not left
+   * waiting; from then on, for as long as this Repo lives, nothing the project held is overwritten (see saveRows).
    */
-  async loadProject(projectId: string): Promise<{ store: ResultStore }> {
+  async loadProject(
+    projectId: string,
+  ): Promise<{ store: ResultStore; loadFailed: boolean }> {
+    try {
+      return { store: await this.readProject(projectId), loadFailed: false };
+    } catch (e) {
+      this.log(LOAD_FAILED, e);
+      // Held at once: nothing of the project is written while its saved keys are listed.
+      this.held.set(projectId, "all");
+      this.held.set(projectId, await this.savedKeys(projectId));
+      return { store: this.newStore(), loadFailed: true };
+    }
+  }
+
+  /** After a failed load, what the project holds: none of it is overwritten. "all" when even that cannot be read. */
+  private async savedKeys(projectId: string): Promise<Hold> {
+    try {
+      const hosts = await this.all<{ host: unknown }>(
+        "SELECT host FROM hosts WHERE project_id = ?",
+        projectId,
+      );
+      const domains = await this.all<{ domain: unknown }>(
+        "SELECT domain FROM domains WHERE project_id = ?",
+        projectId,
+      );
+      return {
+        hosts: new Set(hosts.map((h) => String(h.host))),
+        domains: new Set(domains.map((d) => String(d.domain))),
+      };
+    } catch {
+      return "all";
+    }
+  }
+
+  private newStore(): ResultStore {
+    return new ResultStore({
+      onListenerError: (e) => this.log(LISTENER_FAILED, e),
+    });
+  }
+
+  private async readProject(projectId: string): Promise<ResultStore> {
     const nowMs = this.clock.now();
     const hosts = await this.all<{ host: unknown; row_json: unknown }>(
       "SELECT host, row_json FROM hosts WHERE project_id = ? ORDER BY rowid",
@@ -368,22 +422,24 @@ export class Repo {
       if (history !== undefined) histories.set(domain, history);
     }
 
-    const store = new ResultStore({
-      onListenerError: (e) => this.log(LISTENER_FAILED, e),
-    });
+    const store = this.newStore();
     store.restore(rows);
     store.restoreCards(cards);
     store.restoreHistories(histories);
     if (skipped > 0) this.log(SKIPPED_ROWS(skipped));
     if (oddDomains > 0) this.log(SKIPPED_DOMAINS(oddDomains));
     if (rows.length > MAX_ROWS) this.log(TOO_MANY_ROWS);
-    return { store };
+    return store;
   }
 
   /**
    * Upserts the rows and deletes the removed hosts of the project in one transaction: all of it lands or none of it.
    * The script runs as one exec with every value written as a SQL literal, as Caido's pool would not keep a BEGIN sent
    * apart on the connection of the statements after it. "Seen in responses" is not part of a row, so it is never saved.
+   *
+   * A domain left without hosts loses its card, history and saved scan in the same transaction, as Burp dropped the
+   * domain's block. After a failed load of the project, a host or domain that was saved then is never written; the rest
+   * is, and the call then rejects, naming what was held back.
    */
   async saveRows(
     projectId: string,
@@ -391,20 +447,49 @@ export class Repo {
     removed: readonly string[],
   ): Promise<void> {
     if (rows.length === 0 && removed.length === 0) return;
+    const hold = this.held.get(projectId);
+    const free = (host: string): boolean =>
+      hold === undefined || (hold !== "all" && !hold.hosts.has(host));
+    const writeRows = rows.filter((r) => free(r.host));
+    const writeRemoved = removed.filter(free);
+    const refused =
+      rows.length - writeRows.length + removed.length - writeRemoved.length;
     const p = sqlLiteral(projectId);
-    const statements = [
-      ...removed.map(
-        (host) =>
-          `DELETE FROM hosts WHERE project_id = ${p} AND host = ${sqlLiteral(host)}`,
-      ),
-      ...rows.map(
-        (r) =>
-          `INSERT INTO hosts (project_id, host, domain, row_json) VALUES (${p}, ${sqlLiteral(r.host)}, ` +
-          `${sqlLiteral(r.domain)}, ${sqlLiteral(rowToJson(r))}) ` +
+    // A domain that gets a row in this batch keeps its card whatever else happens to its hosts.
+    const kept = [...new Set(writeRows.map((r) => r.domain))].map(sqlLiteral);
+    const keptClause =
+      kept.length === 0 ? "" : ` AND domain NOT IN (${kept.join(", ")})`;
+    /** Drops the domain of `host` (its old domain, when it moves to `next`) when no other host is left in it. */
+    const lastOfDomain = (host: string, next: string | undefined): string =>
+      `DELETE FROM domains WHERE project_id = ${p} AND domain = (SELECT domain FROM hosts WHERE project_id = ${p} ` +
+      `AND host = ${host}${next === undefined ? "" : ` AND domain IS NOT ${next}`})${keptClause} AND NOT EXISTS ` +
+      `(SELECT 1 FROM hosts h WHERE h.project_id = ${p} AND h.domain = domains.domain AND h.host <> ${host})`;
+    // While the project is held, no domain row is dropped: one may hold what the failed load did not read.
+    const cleanUp = hold === undefined;
+    const statements: string[] = [];
+    for (const raw of writeRemoved) {
+      const host = sqlLiteral(raw);
+      if (cleanUp) statements.push(lastOfDomain(host, undefined));
+      statements.push(
+        `DELETE FROM hosts WHERE project_id = ${p} AND host = ${host}`,
+      );
+    }
+    for (const r of writeRows) {
+      const host = sqlLiteral(r.host);
+      const domain = sqlLiteral(r.domain);
+      if (cleanUp) statements.push(lastOfDomain(host, domain));
+      statements.push(
+        `INSERT INTO hosts (project_id, host, domain, row_json) VALUES (${p}, ${host}, ${domain}, ` +
+          `${sqlLiteral(rowToJson(r))}) ` +
           "ON CONFLICT (project_id, host) DO UPDATE SET domain = excluded.domain, row_json = excluded.row_json",
-      ),
-    ];
+      );
+    }
     await this.serial(() => runInTransaction(this.db, statements));
+    if (refused > 0) {
+      throw new Error(
+        `the saved results of ${refused} hosts could not be loaded, so they are not overwritten`,
+      );
+    }
   }
 
   /**
@@ -424,6 +509,12 @@ export class Repo {
     const scanJson = savedScan === undefined ? null : savedScanJson(savedScan);
     if (cardJson === null && historyJson === null && scanJson === null) {
       return;
+    }
+    const hold = this.held.get(projectId);
+    if (hold === "all" || hold?.domains.has(domain) === true) {
+      throw new Error(
+        `the saved results of ${domain} could not be loaded, so they are not overwritten`,
+      );
     }
     await this.serial(() =>
       this.run(
@@ -518,14 +609,19 @@ export class Repo {
 
   /** The project's state; a project the plugin never saw is not Private and has no running server jobs. */
   projectState(projectId: string): Promise<ProjectState> {
-    return this.readState(projectId);
+    // In line with the writes, so a read made after a change was asked for sees it.
+    return this.serial(() => this.readState(projectId));
   }
 
   /**
    * Changes the parts of the project's state that `p` names and keeps the others; `scopeId: undefined` given on purpose
-   * clears the scope. The scope and the running server jobs live in state_json.
+   * clears the scope. The scope and the running server jobs live in state_json. Resolves with the state as it was
+   * just before this change.
    */
-  setProjectState(projectId: string, p: Partial<ProjectState>): Promise<void> {
+  setProjectState(
+    projectId: string,
+    p: Partial<ProjectState>,
+  ): Promise<ProjectState> {
     return this.serial(async () => {
       const now = await this.readState(projectId);
       const next: ProjectState = {
@@ -540,6 +636,7 @@ export class Repo {
         next.private ? 1 : 0,
         stateJson(next),
       );
+      return now;
     });
   }
 

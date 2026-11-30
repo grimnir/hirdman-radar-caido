@@ -95,6 +95,9 @@ export async function setup(db: NodeDb = new NodeDb()): Promise<Setup> {
 export function reopen(s: Setup): Repo {
   return new Repo(s.db, {
     clock: s.clock,
-    log: (message) => s.logs.push(message),
+    log: (message, cause) => {
+      s.logs.push(message);
+      if (cause !== undefined) s.causes.push(cause);
+    },
   });
 }
