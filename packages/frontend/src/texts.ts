@@ -1,3 +1,4 @@
+import { SCOPE_REQUESTS_LEFT_OUT } from "core";
 import type { ProjectDto } from "shared";
 
 /*
@@ -230,3 +231,119 @@ export const LOGIN_RESPONSE = "Response";
 
 /** What the response pane marks, as Burp's LoginViewer.SEARCH. */
 export const LOGIN_SEARCH = "password";
+
+/*
+ * The toolbar, the domain chooser and the Jobs strip: Burp's RadarTab, JobsPanel and ScopeCheck texts with the
+ * replacement table. These differ from Burp on purpose, or have no Burp source:
+ * - the domain field's placeholder, and the "in other projects" line of the Jobs strip: Burp has one project file, Caido
+ *   keeps jobs of several projects.
+ * - SCOPE_READING and the scope questions name HTTP History where Burp's name the site map.
+ * - Remove finished: the backend removes all finished jobs of the project at once, so there is no Remove button on a
+ *   single job.
+ *
+ * not ported: the "Burp issues" column and filter are hidden in Burp's Community Edition, which has no issues. Caido
+ * always has findings, so the Findings column and the "Leaks + Caido findings" filter are always shown.
+ * not ported: the hover text of a host check in the Jobs strip (its first 20 hosts): the job the page gets has no host
+ * list, and its name says how many hosts it checks.
+ * not ported: the progress is the job's status text ("Checking 3 of 10, about 4 s left"); the page gets no counts to
+ * draw a bar from.
+ */
+
+/** The domain field's label and placeholder. */
+export const DOMAIN_LABEL = "Domain";
+export const DOMAIN_PLACEHOLDER = "domain or URL";
+
+/** The toolbar's buttons. */
+export const FIND_LABEL = "Find subdomains";
+export const CHECK_LABEL = "Find and check";
+export const SAVED_LABEL = "Show saved scan";
+export const RESCAN_LABEL = "Rescan";
+export const SCOPE_LABEL = "Check in-scope hosts";
+export const SCOPE_READING = "Reading HTTP History...";
+
+export const FIND_TIP =
+  "List the subdomains of the domain without checking them. Sends only the domain name to the radar server.";
+export const CHECK_TIP =
+  "Find the subdomains of the domain and check them for leaks. Sends the domain name to the radar server; a repeat " +
+  "check also sends the subdomains that are new or not checked in the last 24 h.";
+export const SAVED_TIP =
+  "Show the server's last saved scan of the domain, up to 7 days old, without checking anything now. It takes no hosts " +
+  "from your hourly limit. Sends only the domain name to the radar server.";
+export const RESCAN_TIP =
+  "Scan the domain again instead of sending only its new subdomains and failed checks. A domain is rescanned at most " +
+  "once an hour; until then the saved scan is shown. Hosts checked in the last 24 h are not checked again. Unticks " +
+  "itself once the job is queued.";
+export const SCOPE_TIP =
+  "Check the hosts of Caido's requests that are in the selected scope. Asks first; sends only host names.";
+
+/** Under the domain field: a host was typed, and its registrable domain is offered. */
+export function isHost(host: string, base: string): string {
+  return `${host} is a host. Scan ${base} instead?`;
+}
+export const scanBase = (base: string): string => `Scan ${base}`;
+
+/** The label before the domain chooser above the table, as Burp's header. */
+export const RESULTS_LABEL = "Results";
+
+/** The stale filter's button: the hosts it lists are checked again. */
+export const STALE_TIP =
+  "Check the hosts listed again: their last check is more than 7 days old. Sends their names to the radar server and " +
+  "uses hosts of your hourly limit.";
+export const staleLabel = (n: number): string =>
+  n > 0 ? `Check again (${n})` : "Check again";
+
+/** What "Check in-scope hosts" asks and says; `plan` is the backend's answer. */
+interface ScopePlanTexts {
+  readonly hosts: number;
+  readonly recent: number;
+  readonly internal: number;
+  readonly hostsLeft?: number;
+  readonly requestsLeftOut?: true;
+}
+
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function internalNote(n: number): string {
+  return n === 0
+    ? ""
+    : ` ${plural(n, "internal host name")} (such as .local or .corp) ${n === 1 ? "is" : "are"} not sent.`;
+}
+
+const LEFT_OUT = ` ${SCOPE_REQUESTS_LEFT_OUT}`;
+
+export function scopeQuestion(p: ScopePlanTexts): string {
+  let q = `Check ${plural(p.hosts, "in-scope host")} from HTTP History for leaks?`;
+  if (p.recent > 0) {
+    q += ` ${plural(p.recent, "host")} checked in the last 24 h ${p.recent === 1 ? "is" : "are"} skipped.`;
+  }
+  q += internalNote(p.internal);
+  if (p.hostsLeft !== undefined) {
+    q += ` Your address can check ${plural(p.hostsLeft, "more host")} this hour${p.hostsLeft < p.hosts ? "; the rest continue when the limit refills." : "."}`;
+  }
+  return p.requestsLeftOut === true ? q + LEFT_OUT : q;
+}
+
+export function scopeNothing(p: ScopePlanTexts): string {
+  let s: string;
+  if (p.recent === 0 && p.internal === 0) {
+    s = "No in-scope host names in HTTP History.";
+  } else if (p.recent === 0) {
+    s = "No public in-scope host names in HTTP History.";
+  } else {
+    s = `Nothing to check: ${plural(p.recent, "in-scope host")} ${p.recent === 1 ? "was" : "were"} checked in the last 24 h.`;
+  }
+  s += internalNote(p.internal);
+  return p.requestsLeftOut === true ? s + LEFT_OUT : s;
+}
+
+/** The Jobs strip. */
+export const JOBS_TITLE = "Jobs";
+export const REMOVE_FINISHED = "Remove finished";
+export const JOB_CANCEL = "Cancel";
+export const JOB_RETRY_NOW = "Retry now";
+export const JOB_STOP = "Stop";
+export const JOB_RETRY = "Retry";
+export const otherProjectJobs = (n: number): string =>
+  `${plural(n, "job")} in other projects`;

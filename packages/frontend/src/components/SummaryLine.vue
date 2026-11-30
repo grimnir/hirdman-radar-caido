@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {
+  cardLine,
+  DOMAIN_HISTORY_EMPTY,
   type DoneJob,
   DoneLine,
   importantCount,
@@ -41,6 +43,22 @@ const summary = computed(() =>
         domainRows.map((v) => v.result),
       ),
 );
+
+/**
+ * The domain's card from its last scan, the trend of its last checks and its top sources, each on a line of its own;
+ * empty (and not shown) while there is nothing to say. Server text: bound as text.
+ */
+const card = computed(() => {
+  const d = s.domain;
+  if (d === undefined) return "";
+  const stored = s.domains.get(d);
+  return cardLine(
+    d,
+    domainRows.map((v) => v.result),
+    stored?.card,
+    stored?.history ?? DOMAIN_HISTORY_EMPTY,
+  );
+});
 
 // The result of the last finished domain check or saved scan, kept until closed. Core's DoneLine decides what it says
 // and offers; this copies it into reactive state.
@@ -200,5 +218,11 @@ const close = (): void => {
       />
     </div>
     <span data-summary>{{ summary }}</span>
+    <span
+      v-if="card !== ''"
+      data-card
+      class="whitespace-pre-line text-surface-300"
+      >{{ card }}</span
+    >
   </div>
 </template>

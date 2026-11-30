@@ -53,6 +53,7 @@ import {
 import { backgroundOf, type Rgb } from "./risk-colors";
 import SummaryLine from "./SummaryLine.vue";
 
+import { checkStale } from "@/state/checks";
 import type { Radar } from "@/state/radar-state";
 import {
   CHECK_THEM,
@@ -68,6 +69,8 @@ import {
   SETTINGS_TIP,
   SHOW_ALL,
   SHOW_LABEL,
+  STALE_TIP,
+  staleLabel,
 } from "@/texts";
 
 const { radar } = defineProps<{ radar: Radar }>();
@@ -274,6 +277,23 @@ const checkImportant = (): void => {
   }
 };
 
+/** The Show filter "Checked more than 7 days ago" offers to check the hosts it lists again. */
+const staleShown = computed(
+  () => s.show === "STALE" && s.domain !== undefined && shown.value.length > 0,
+);
+// The button is off while the question's limits are on their way.
+const busy = ref(false);
+const checkStaleHosts = async (): Promise<void> => {
+  if (s.private) return;
+  const hosts = shown.value.map((v) => v.host);
+  busy.value = true;
+  try {
+    await checkStale(radar, hosts);
+  } finally {
+    busy.value = false;
+  }
+};
+
 const outOfScopeCount = computed(() =>
   s.options.autoFindings && !s.options.includeOutOfScope
     ? leaksOutOfScope(domainRows.value)
@@ -413,6 +433,15 @@ defineExpose({
         :disabled="s.domain === undefined"
         size="small"
         class="w-64"
+      />
+      <Button
+        v-if="staleShown"
+        data-stale
+        :label="staleLabel(shown.length)"
+        :disabled="s.private || busy"
+        :title="s.private ? PRIVATE_HINT : STALE_TIP"
+        size="small"
+        @click="checkStaleHosts"
       />
     </div>
     <p v-if="outOfScopeCount > 0" data-scope-hint class="flex gap-2">

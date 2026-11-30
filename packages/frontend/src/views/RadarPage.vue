@@ -5,8 +5,10 @@ import { ref } from "vue";
 
 import DetailsPane from "@/components/DetailsPane.vue";
 import FooterLine from "@/components/FooterLine.vue";
+import JobsStrip from "@/components/JobsStrip.vue";
 import NoticePanel from "@/components/NoticePanel.vue";
 import ResultsTable from "@/components/ResultsTable.vue";
+import Toolbar from "@/components/Toolbar.vue";
 import type { Radar } from "@/state/radar-state";
 import { LOADING } from "@/texts";
 import SettingsPage from "@/views/SettingsPage.vue";
@@ -37,7 +39,8 @@ const details = ref<InstanceType<typeof DetailsPane>>();
     </div>
     <div v-else data-results class="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <NoticePanel v-if="!s.noticeSeen" :radar="radar" />
-      <!-- The toolbar and the jobs strip come here (Task 24). -->
+      <Toolbar :radar="radar" />
+      <JobsStrip :radar="radar" />
       <p v-if="!s.loaded">{{ LOADING }}</p>
       <template v-else>
         <ResultsTable

@@ -1,5 +1,6 @@
 import {
   DEFAULT_OPTIONS,
+  type Limits,
   type Options,
   rowView,
   type RowView,
@@ -85,6 +86,11 @@ export interface Radar {
   confirm(question: string, run: () => void): void;
   /** Send (true) or Cancel (false) on the question shown. */
   answer(yes: boolean): void;
+  /**
+   * The server's limits asked afresh, as Burp's limitsNow: the last /meta may be old. A server that does not answer
+   * leaves the last known limits; undefined while none are known.
+   */
+  limitsNow(): Promise<Limits | undefined>;
   /** Shows the settings on the plugin page, from anywhere in Caido. */
   openSettings(): void;
   /** Stops listening to the backend and to Caido. */
@@ -288,6 +294,15 @@ export function useRadarState(
     },
     confirm(question: string, run: () => void): void {
       state.ask = { question, run };
+    },
+    async limitsNow(): Promise<Limits | undefined> {
+      try {
+        // The answer reaches the page as "radar:meta" before this call returns (events and answers keep their order).
+        await sdk.backend.checkServer();
+      } catch {
+        // The server line tells what failed; the last known limits stand.
+      }
+      return state.meta.meta?.limits;
     },
     answer(yes: boolean): void {
       const a = state.ask;
