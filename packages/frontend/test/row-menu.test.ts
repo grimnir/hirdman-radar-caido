@@ -706,6 +706,38 @@ describe("triage", () => {
     expect(s.w.find("[data-triage-dialog]").exists()).toBe(false);
   });
 
+  it("f2OpensTheDialogForTheSelectedRows", async () => {
+    const s = await table(rows);
+    await s.w.setProps({
+      selection: ["a.example.com", "b.example.com"].map((h) =>
+        s.radar.state.rows.get(h)!,
+      ),
+    });
+    await settle();
+    await s.w.find("[data-table]").trigger("keydown", { key: "F2" });
+    await settle();
+    expect(s.w.find("[data-triage-dialog]").exists()).toBe(true);
+    expect(s.radar.state.triage?.hosts).toEqual([
+      "a.example.com",
+      "b.example.com",
+    ]);
+  });
+
+  it("f2DoesNothingWithoutASelectionOrWhileTheDialogIsOpen", async () => {
+    const s = await table(rows);
+    await s.w.find("[data-table]").trigger("keydown", { key: "F2" });
+    await settle();
+    expect(s.w.find("[data-triage-dialog]").exists()).toBe(false);
+    await s.w.setProps({
+      selection: [s.radar.state.rows.get("a.example.com")!],
+    });
+    await settle();
+    s.radar.askTriage(["b.example.com"], triage("DONE", "other note"));
+    await s.w.find("[data-table]").trigger("keydown", { key: "F2" });
+    await settle();
+    expect(s.radar.state.triage?.hosts).toEqual(["b.example.com"]);
+  });
+
   it("Cancel and Escape change nothing", async () => {
     const s = await table(rows);
     await openMenu(s, ["a.example.com"]);

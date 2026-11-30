@@ -384,6 +384,10 @@ const onTableKey = (e: KeyboardEvent): void => {
   if (e.key === "Enter") {
     e.preventDefault();
     emit("details");
+  } else if (e.key === "F2") {
+    // Port of TriageActions' F2: the dialog of "Triage and note...", not while one is already open.
+    e.preventDefault();
+    if (s.triage === undefined) menu.value?.editTriage();
   } else if (copyKey && !e.altKey && e.key.toLowerCase() === "c") {
     // The table's own copy would take every cell; this copies host names like the menu.
     e.preventDefault();
