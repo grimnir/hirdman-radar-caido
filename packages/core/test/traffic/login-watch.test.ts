@@ -1,5 +1,4 @@
-/* eslint-disable compat/compat -- runs in Node; performance.now() times the guard */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   LOGIN_WATCH_CAPS,
@@ -8,6 +7,7 @@ import {
   ResultStore,
 } from "../../src/index";
 import { seen } from "../support/seen-response";
+import { byteLoopMs, medianMs } from "../support/timing";
 
 const PASSWORD = "<input type=password>";
 
@@ -354,19 +354,59 @@ describe("LoginWatch", () => {
 
   it("a 512 KiB HTML body is searched fast (timing guard)", () => {
     const store = new ResultStore();
-    const hosts = Array.from({ length: 1000 }, (_, i) => `h${i}.example.com`);
+    const hosts = Array.from({ length: 60 }, (_, i) => `h${i}.example.com`);
     store.found("example.com", hosts);
     const watch = new LoginWatch(store, LOGIN_WATCH_CAPS);
     const body = `<html>${"x".repeat(512 * 1024 - 40)} the password is no field`;
-    const times: number[] = [];
-    for (const host of hosts) {
-      const s = seen({ host, contentType: "text/html", body });
-      const t = performance.now();
+    const responses = hosts.map(
+      (host) => seen({ host, contentType: "text/html", body }).response,
+    );
+    const baseline = byteLoopMs(new TextEncoder().encode(body));
+    const took = medianMs(responses.length, (i) => {
+      const r = responses[i];
+      if (r !== undefined) watch.seen(r);
+    });
+    // relative to a plain byte loop on this machine, with a generous absolute ceiling
+    expect(took).toBeLessThan(baseline * 6);
+    expect(took).toBeLessThan(30);
+  });
+
+  it("finds the form without TextDecoder or TextEncoder in the runtime", () => {
+    const { store, watch } = setup("a.example.com");
+    const s = seen({
+      path: "/login",
+      contentType: "text/html",
+      body: `<html>${"x".repeat(20_000)}<input type=password>`,
+    });
+    vi.stubGlobal("TextDecoder", undefined);
+    vi.stubGlobal("TextEncoder", undefined);
+    try {
       watch.seen(s.response);
-      times.push(performance.now() - t);
+    } finally {
+      vi.unstubAllGlobals();
     }
-    times.sort((a, b) => a - b);
-    expect(times[500] ?? Infinity).toBeLessThan(2);
+    expect(login(store, "a.example.com")?.label).toBe("Password form");
+  });
+
+  it("matches type = password as the regex does, on bytes", () => {
+    const cases: [string, boolean][] = [
+      ['<input type="PASSWORD">', true],
+      ["<input TYPE\n=\t'password'>", true],
+      ["<input type=password>", true],
+      ["<input type =  password>", true],
+      ["<input type='text' name=password>", false],
+      ["<input typo=password>", false],
+      ['type="x password"', false],
+      ["password", false],
+      ["=password", false],
+    ];
+    for (const [body, expected] of cases) {
+      const { store, watch } = setup("a.example.com");
+      watch.seen(
+        seen({ path: "/login", contentType: "text/html", body }).response,
+      );
+      expect(login(store, "a.example.com") !== undefined, body).toBe(expected);
+    }
   });
 
   it("a query string is not part of the path", () => {

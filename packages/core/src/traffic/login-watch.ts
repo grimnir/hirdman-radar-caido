@@ -44,8 +44,6 @@ export const LOGIN_WATCH_CAPS: LoginWatchCaps = {
   bodyBytes: 512 * 1024,
 };
 
-/** Linear on any body: no window after "<input" that a hostile page could repeat. Matches script setting type too. */
-const PASSWORD_FIELD = /type\s*=\s*["']?password/i;
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 const INFLATABLE = new Set(["gzip", "x-gzip", "deflate"]);
 
@@ -76,18 +74,50 @@ export function readableEncoding(r: SeenResponse): boolean {
 
 /** "password", as lower-case byte values. */
 const WORD = [112, 97, 115, 115, 119, 111, 114, 100];
+/** "type", as lower-case byte values. */
+const TYPE = [116, 121, 112, 101];
 
-/** Whether the bytes hold "password" in any case: a byte search, no string is built. */
-function hasPasswordWord(bytes: Uint8Array): boolean {
+/** What the regex's \s matches in Latin-1 text: space, tab, line breaks, form feed, vertical tab and no-break space. */
+function isSpace(b: number): boolean {
+  return b === 0x20 || (b >= 9 && b <= 13) || b === 0xa0;
+}
+
+function lower(b: number | undefined): number {
+  return (b ?? 0) | 0x20;
+}
+
+/**
+ * Whether the bytes hold type, optional spaces, "=", optional spaces, an optional quote and "password", in any case: the
+ * regex /type\s*=\s*["']?password/i, run on the bytes. Each "password" is found first and what stands before it checked
+ * backwards, so no string is built, no TextDecoder is needed and the work is linear.
+ */
+function hasPasswordField(bytes: Uint8Array): boolean {
   const last = bytes.length - WORD.length;
-  for (let i = 0; i <= last; i++) {
-    // Fold ASCII upper case to lower case; the first letter rules out almost every position.
-    if (((bytes[i] ?? 0) | 0x20) !== 112) continue;
-    let j = 1;
-    while (j < WORD.length && ((bytes[i + j] ?? 0) | 0x20) === WORD[j]) j++;
-    if (j === WORD.length) return true;
+  // The native search finds each "p" and "P"; most bodies hold few.
+  let low = bytes.indexOf(112);
+  let up = bytes.indexOf(80);
+  for (;;) {
+    const i = low >= 0 && (up < 0 || low < up) ? low : up;
+    if (i < 0 || i > last) return false;
+    if (i === low) low = bytes.indexOf(112, i + 1);
+    else up = bytes.indexOf(80, i + 1);
+    if (passwordFieldAt(bytes, i)) return true;
   }
-  return false;
+}
+
+/** Whether "password" starts at `i` with the type, "=" and optional quote before it. */
+function passwordFieldAt(bytes: Uint8Array, i: number): boolean {
+  let j = 1;
+  while (j < WORD.length && lower(bytes[i + j]) === WORD[j]) j++;
+  if (j < WORD.length) return false;
+  let q = i;
+  if (q > 0 && (bytes[q - 1] === 0x22 || bytes[q - 1] === 0x27)) q--;
+  while (q > 0 && isSpace(bytes[q - 1] ?? 0)) q--;
+  if (q === 0 || bytes[q - 1] !== 0x3d) return false;
+  q--;
+  while (q > 0 && isSpace(bytes[q - 1] ?? 0)) q--;
+  if (q < TYPE.length) return false;
+  return TYPE.every((t, k) => lower(bytes[q - TYPE.length + k]) === t);
 }
 
 /**
@@ -150,9 +180,6 @@ export class LoginWatch {
   private passwordField(r: SeenResponse): boolean {
     if (tooBig(r)) return false;
     const bytes = r.bodyStart().subarray(0, this.caps.bodyBytes);
-    // The byte search spares both the string and the regex.
-    if (!hasPasswordWord(bytes)) return false;
-    // Latin-1 keeps ASCII exact whatever the page's charset.
-    return PASSWORD_FIELD.test(new TextDecoder("latin1").decode(bytes));
+    return hasPasswordField(bytes);
   }
 }

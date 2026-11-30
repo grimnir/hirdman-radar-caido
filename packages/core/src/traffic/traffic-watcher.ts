@@ -20,8 +20,14 @@ export interface TrafficDeps {
   readonly isPrivate: () => boolean;
   /** Whether the host application's tasks are paused; asked only while the watch is on. */
   readonly paused: () => boolean;
-  /** Queues one host check for the batch. */
-  readonly queueCheck: (hosts: string[]) => TrafficCheck;
+  /**
+   * Queues one host check for the batch, which belongs to `projectId`: the project the watcher was last reset to. The
+   * adapter returns undefined, and queues nothing, when that project is no longer the open one.
+   */
+  readonly queueCheck: (
+    hosts: string[],
+    projectId: string,
+  ) => TrafficCheck | undefined;
   /** Hears when the wait for the pause starts and ends. */
   readonly waiting?: (waiting: boolean) => void;
 }
@@ -38,6 +44,10 @@ export class TrafficWatcher {
   /** In-scope hosts already offered since the last drain: their requests skip the scope check and the batcher. */
   private readonly noted = new Set<string>();
   private last: TrafficCheck | undefined;
+  /** The project the pending hosts and the last check belong to, as of the last `reset`. */
+  private project = "";
+  /** Counts resets, so a call that was under way when one happened can tell. */
+  private generation = 0;
   /** Last state told to `waiting`. */
   private told = false;
 
@@ -68,10 +78,12 @@ export class TrafficWatcher {
   }
 
   /**
-   * A project change, or Private being ticked: drops the pending hosts, the noted set, the hosts the batcher holds out for a
+   * A project change (to `projectId`), or Private being ticked: drops the pending hosts, the noted set, the hosts the batcher holds out for a
    * day and the last check without settling it, so a check that failed in one project is never queued into another.
    */
-  reset(): void {
+  reset(projectId: string): void {
+    this.project = projectId;
+    this.generation++;
     this.noted.clear();
     this.last = undefined;
     this.batcher.reset();
@@ -119,7 +131,11 @@ export class TrafficWatcher {
       this.batcher.retry(hosts);
       return;
     }
-    if (hosts.length > 0) this.last = this.deps.queueCheck(hosts);
+    if (hosts.length === 0) return;
+    const generation = this.generation;
+    const job = this.deps.queueCheck(hosts, this.project);
+    // A reset during the call (a project change) means the job belongs to the old project: it is not kept as `last`.
+    if (generation === this.generation) this.last = job;
   }
 
   /**

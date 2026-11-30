@@ -126,6 +126,20 @@ function afterEscape(
   return from;
 }
 
+/**
+ * The bytes of a text, up to `limit`: ASCII as it is, anything else as 0x80, which is never part of a name. No TextEncoder:
+ * Caido's runtime may not have one.
+ */
+function ascii(text: string, limit: number): Uint8Array {
+  const n = Math.min(text.length, limit);
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = text.charCodeAt(i);
+    out[i] = c < 128 ? c : 128;
+  }
+  return out;
+}
+
 /** The text of a token's bytes: they are ASCII letters, digits, dots and hyphens. */
 function tokenText(bytes: Uint8Array, from: number, to: number): string {
   let out = "";
@@ -221,9 +235,7 @@ export class HostHarvest {
       const value = r.headers(name);
       if (value !== undefined) lines.push(`${name}: ${value}`);
     }
-    return new TextEncoder()
-      .encode(lines.join("\r\n"))
-      .subarray(0, this.caps.headBytes);
+    return ascii(lines.join("\r\n"), this.caps.headBytes);
   }
 
   private add(names: Names): string[] {

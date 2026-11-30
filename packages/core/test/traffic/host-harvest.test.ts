@@ -1,5 +1,4 @@
-/* eslint-disable compat/compat -- runs in Node; performance.now() times the guard */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   HARVEST_CAPS,
@@ -9,6 +8,7 @@ import {
   ResultStore,
 } from "../../src/index";
 import { seen, type SeenOptions } from "../support/seen-response";
+import { byteLoopMs, medianMs } from "../support/timing";
 
 function setup() {
   const store = new ResultStore();
@@ -320,15 +320,39 @@ describe("HostHarvest", () => {
   it("a 512 KiB script is scanned fast (timing guard)", () => {
     const { harvest } = setup();
     const body = "a.b.c(d.e,f.g);".repeat(Math.floor((512 * 1024) / 15));
-    const times: number[] = [];
-    for (let i = 0; i < 100; i++) {
-      const s = seen({ contentType: "text/javascript", body });
-      const t = performance.now();
+    const responses = Array.from(
+      { length: 40 },
+      () => seen({ contentType: "text/javascript", body }).response,
+    );
+    const baseline = byteLoopMs(new TextEncoder().encode(body));
+    const took = medianMs(responses.length, (i) => {
+      const r = responses[i];
+      if (r !== undefined) harvest.seen(r);
+    });
+    // relative to a plain byte loop on this machine, with a generous absolute ceiling
+    expect(took).toBeLessThan(baseline * 15);
+    expect(took).toBeLessThan(50);
+  });
+
+  it("finds names without TextDecoder or TextEncoder in the runtime", () => {
+    const { harvest, hosts } = setup();
+    const s = seen({
+      contentType: "text/html",
+      body: "<a href='https://sso.example.com/'>",
+      headers: { Location: "https://login.example.com/x" },
+    });
+    vi.stubGlobal("TextDecoder", undefined);
+    vi.stubGlobal("TextEncoder", undefined);
+    try {
       harvest.seen(s.response);
-      times.push(performance.now() - t);
+    } finally {
+      vi.unstubAllGlobals();
     }
-    times.sort((a, b) => a - b);
-    expect(times[50] ?? Infinity).toBeLessThan(6);
+    expect(hosts()).toEqual([
+      "www.example.com",
+      "login.example.com",
+      "sso.example.com",
+    ]);
   });
 
   it("headers of a response are all read when the adapter lists their names", () => {

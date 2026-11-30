@@ -17,7 +17,14 @@ interface FakeCheck extends TrafficCheck {
 
 function setup() {
   const clock = new TestClock(T0);
-  const state = { enabled: true, paused: false, isPrivate: false };
+  const state: {
+    enabled: boolean;
+    paused: boolean;
+    isPrivate: boolean;
+    current: string;
+    onQueue?: () => void;
+  } = { enabled: true, paused: false, isPrivate: false, current: "A" };
+  const stamps: string[] = [];
   const checks: FakeCheck[] = [];
   const waiting: boolean[] = [];
   let scopeAsked = 0;
@@ -31,9 +38,13 @@ function setup() {
         pausedAsked++;
         return state.paused;
       },
-      queueCheck: (hosts) => {
+      queueCheck: (hosts, projectId) => {
+        stamps.push(projectId);
+        // the adapter drops a batch whose project is no longer the open one
+        if (projectId !== state.current) return undefined;
         const c: FakeCheck = { state: "WAITING", hosts: [...hosts] };
         checks.push(c);
+        state.onQueue?.();
         return c;
       },
       waiting: (w) => waiting.push(w),
@@ -44,7 +55,9 @@ function setup() {
         onTick: tick,
       }),
   );
+  watcher.reset("A");
   return {
+    stamps,
     clock,
     state,
     checks,
@@ -217,9 +230,63 @@ describe("TrafficWatcher", () => {
     if (a === undefined) throw new Error("no check");
     // project A was Private: the runner failed the job without sending anything
     a.state = "FAILED";
-    s.watcher.reset();
+    s.state.current = "B";
+    s.watcher.reset("B");
     s.request("other.example.org", true);
     await s.clock.advance(2 * MIN);
+    expect(s.hostsOf()).toEqual([
+      ["secret.example.com"],
+      ["other.example.org"],
+    ]);
+  });
+
+  it("a batch fired after the switch but before reset() is stamped with the old project and dropped", async () => {
+    const s = setup();
+    s.request("secret.example.com", true);
+    // the adapter switched to B, but has not called reset yet
+    s.state.current = "B";
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A"]);
+    expect(s.checks).toEqual([]);
+    s.watcher.reset("B");
+    s.request("other.example.org", true);
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A", "B"]);
+    expect(s.hostsOf()).toEqual([["other.example.org"]]);
+  });
+
+  it("a batch of project A delivered after reset(B) carries A", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    // the queue call of A's batch is under way when the project changes inside it
+    s.state.onQueue = () => {
+      s.state.current = "B";
+      s.watcher.reset("B");
+    };
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A"]);
+    s.state.onQueue = undefined;
+    s.request("b.example.com", true);
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A", "B"]);
+    expect(s.hostsOf()).toEqual([["a.example.com"], ["b.example.com"]]);
+  });
+
+  it("a reset inside queueCheck leaves no check of the old project behind", async () => {
+    const s = setup();
+    s.request("secret.example.com", true);
+    s.state.onQueue = () => {
+      s.state.current = "B";
+      s.watcher.reset("B");
+    };
+    await s.clock.advance(MIN);
+    s.state.onQueue = undefined;
+    const a = s.checks[0];
+    if (a === undefined) throw new Error("no check");
+    a.state = "FAILED";
+    s.request("other.example.org", true);
+    await s.clock.advance(2 * MIN);
+    // A's failed check must not be re-queued into B
     expect(s.hostsOf()).toEqual([
       ["secret.example.com"],
       ["other.example.org"],
@@ -232,7 +299,8 @@ describe("TrafficWatcher", () => {
     s.state.paused = true;
     await s.clock.advance(MIN);
     expect(s.waiting).toEqual([true]);
-    s.watcher.reset();
+    s.state.current = "B";
+    s.watcher.reset("B");
     s.state.paused = false;
     await s.clock.advance(5 * MIN);
     expect(s.checks).toEqual([]);
