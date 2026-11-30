@@ -512,6 +512,16 @@ export const importRefused = (name: string, why: string): string =>
 export const importUnreadable = (name: string): string =>
   `Could not read ${name}. ${LOGS}`;
 
+/** A file imported in pieces stopped part way: how many of its hosts went in before the piece that failed. */
+export const importStopped = (
+  name: string,
+  done: number,
+  total: number,
+  why: string,
+): string =>
+  `Import of ${name} stopped: ${done} of ${plural(total, "host")} ${done === 1 ? "was" : "were"} imported before a piece failed (${why}). ` +
+  "The rest was not imported. Nothing was sent to the radar server.";
+
 /** Port of ExportActions.importedText; `notes` are the first few of what a newer file had that this version skipped. */
 export function importedText(
   name: string,

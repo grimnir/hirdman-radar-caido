@@ -1,5 +1,12 @@
-import { filterRows, IMPORT_MAX_CHARS, parseQuery, startHereOrder } from "core";
-import type { ExportKind } from "shared";
+import {
+  filterRows,
+  IMPORT_MAX_CHARS,
+  importJson,
+  ImportRefused,
+  parseQuery,
+  startHereOrder,
+} from "core";
+import type { ExportKind, ImportResult } from "shared";
 
 import type { Radar } from "./radar-state";
 
@@ -9,6 +16,7 @@ import {
   EXPORT_FAILED,
   importedText,
   importRefused,
+  importStopped,
   importUnreadable,
   savedLine,
 } from "@/texts";
@@ -110,7 +118,87 @@ export async function exportTargets(radar: Radar): Promise<void> {
   }
 }
 
-/** Port of ExportActions.read: the file is read whole, a BOM dropped, and the backend checks and merges it. */
+/**
+ * The most a piece of an import may hold, in bytes of JSON text. Caido refuses a call from the page to the backend of about
+ * 1.9 MB or more ("Payload too large"), so a bigger file goes in pieces well under that.
+ */
+export const IMPORT_PIECE_BYTES = 1_000_000;
+
+/** An upper bound of the UTF-8 bytes of `s`: a UTF-16 unit takes at most 3 bytes, a surrogate pair 4. */
+function bytesOf(s: string): number {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) n += 2;
+  return n;
+}
+
+/**
+ * A file that is already known to be a valid export, cut into exports with the same head (tool, schema, domain, card and
+ * the rest) and a run of its hosts each. A piece is at most IMPORT_PIECE_BYTES, unless one host is bigger alone.
+ */
+function piecesOf(text: string): string[] {
+  const root = JSON.parse(text) as Record<string, unknown>;
+  const head = bytesOf(JSON.stringify({ ...root, hosts: [] }));
+  const pieces: string[] = [];
+  let run: unknown[] = [];
+  let size = head;
+  const flush = (): void => {
+    pieces.push(JSON.stringify({ ...root, hosts: run }));
+    run = [];
+    size = head;
+  };
+  for (const host of root.hosts as unknown[]) {
+    const n = bytesOf(JSON.stringify(host)) + 1;
+    if (run.length > 0 && size + n > IMPORT_PIECE_BYTES) flush();
+    run.push(host);
+    size += n;
+  }
+  if (run.length > 0 || pieces.length === 0) flush();
+  return pieces;
+}
+
+type Imported = Extract<ImportResult, { kind: "imported" }>;
+
+/**
+ * Sends a big file to the backend in pieces, one call each, after the whole file was checked here. The result is the one
+ * of a single import, as every host is in one piece only and the counts add up. When a piece fails, the answer says how
+ * many hosts went in before it.
+ */
+async function importInPieces(
+  radar: Radar,
+  text: string,
+  total: number,
+): Promise<{ done: Imported } | { stopped: number; why: string }> {
+  const sum = { added: 0, updated: 0, kept: 0, full: 0 };
+  let hosts = 0;
+  for (const piece of piecesOf(text)) {
+    let r: ImportResult;
+    try {
+      r = await radar.sdk.backend.importJson(piece);
+    } catch (e) {
+      return { stopped: hosts, why: messageOf(e) };
+    }
+    if (r.kind === "refused") return { stopped: hosts, why: r.reason };
+    hosts += r.hosts;
+    sum.added += r.merged.added;
+    sum.updated += r.merged.updated;
+    sum.kept += r.merged.kept;
+    sum.full += r.merged.full;
+  }
+  return {
+    done: {
+      kind: "imported",
+      hosts: total,
+      merged: sum,
+      skipped: 0,
+      notes: [],
+    },
+  };
+}
+
+/**
+ * Port of ExportActions.read: the file is read whole, a BOM dropped, and the backend checks and merges it. A file above
+ * IMPORT_PIECE_BYTES is checked here as a whole first and then sent in pieces, as Caido takes no bigger call.
+ */
 async function importFile(radar: Radar, file: File): Promise<void> {
   const toast = (text: string, variant: "info" | "error"): void => {
     radar.sdk.window.showToast(text, { variant, duration: 15_000 });
@@ -128,21 +216,47 @@ async function importFile(radar: Radar, file: File): Promise<void> {
     toast(importUnreadable(file.name), "error");
     return;
   }
-  let result;
-  try {
-    result = await radar.sdk.backend.importJson(text);
-  } catch (e) {
-    toast(`${file.name} could not be imported: ${messageOf(e)}`, "error");
-    return;
+  let result: ImportResult;
+  let skipped = 0;
+  let notes: readonly string[] = [];
+  if (bytesOf(text) <= IMPORT_PIECE_BYTES) {
+    try {
+      result = await radar.sdk.backend.importJson(text);
+    } catch (e) {
+      toast(`${file.name} could not be imported: ${messageOf(e)}`, "error");
+      return;
+    }
+    skipped = result.kind === "imported" ? result.skipped : 0;
+    notes = result.kind === "imported" ? result.notes : [];
+  } else {
+    let read;
+    try {
+      read = importJson(text, radar.now());
+    } catch (e) {
+      if (!(e instanceof ImportRefused)) throw e;
+      toast(importRefused(file.name, e.message), "error");
+      return;
+    }
+    const sent = await importInPieces(radar, text, read.rows.length);
+    if ("stopped" in sent) {
+      toast(
+        importStopped(file.name, sent.stopped, read.rows.length, sent.why),
+        "error",
+      );
+      // The hosts of the earlier pieces are in the project.
+      if (sent.stopped > 0) await radar.reload();
+      return;
+    }
+    result = sent.done;
+    // What a newer file had that this version skipped is counted over the whole file, not by piece.
+    skipped = read.skipped;
+    notes = read.notes;
   }
   if (result.kind === "refused") {
     toast(importRefused(file.name, result.reason), "error");
     return;
   }
-  toast(
-    importedText(file.name, result.merged, result.skipped, result.notes),
-    "info",
-  );
+  toast(importedText(file.name, result.merged, skipped, notes), "info");
   await radar.reload();
 }
 
