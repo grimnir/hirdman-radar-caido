@@ -52,16 +52,48 @@ export interface JobsDto {
   readonly otherProjectJobs: number;
 }
 
-/** "radar:meta": the server line and the server's /meta answer, missing until it answered. */
+/** "radar:domains": the cards and histories of a project's domains that changed since the last event. */
+export interface DomainsDelta {
+  readonly projectId: string;
+  readonly domains: readonly DomainDto[];
+}
+
+/** "radar:meta": the server line, the footer note under the table, and the server's /meta answer, missing until it answered. */
 export interface MetaDto {
   readonly line: ServerLine;
+  readonly footer: string;
   readonly meta?: Meta;
 }
 
-/** "radar:project": the current Caido project, missing while there is none, and its Private switch. */
+/**
+ * "radar:project": the current Caido project, missing while there is none, its Private switch and the state of its
+ * saved results. Sent again whenever one of these changes.
+ */
 export interface ProjectDto {
   readonly projectId?: string;
+  /** The project's name as Caido gave it. */
+  readonly projectName?: string;
   readonly private: boolean;
+  /** The Caido scope the plugin uses in this project; missing for "Unset Scope". */
+  readonly scopeId?: string;
+  /** The saved results could not be loaded: the table holds only what came since, and nothing saved is overwritten. */
+  readonly loadFailed: boolean;
+  /** The results are not all saved: the last write failed, or a failed load holds the project. */
+  readonly savingFails: boolean;
+  /** The last change of the Private switch could not be saved; after a reload of the plugin the saved value counts. */
+  readonly privateSaveFailed: boolean;
+}
+
+/**
+ * What "Check in-scope hosts" would send, from the hosts of the project's requests in its scope; nothing is sent yet.
+ * The page asks the question and passes `hosts` to checkHosts. `hostsLeft` is this hour's allowance, when the server
+ * said.
+ */
+export interface ScopeCheckDto {
+  readonly hosts: readonly string[];
+  readonly recent: number;
+  readonly internal: number;
+  readonly hostsLeft?: number;
 }
 
 /** Findings that wait until their project is the current one again. */

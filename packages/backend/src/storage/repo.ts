@@ -77,6 +77,8 @@ interface FindingStore {
   pending(projectId: string): Promise<FindingRecord[]>;
   /** Every request id the project's records of the host hold, in the order the records were first saved. */
   requestIds(projectId: string, host: string): Promise<string[]>;
+  /** How many pending records each project holds; projects without any are left out. */
+  pendingCounts(): Promise<Map<string, number>>;
 }
 
 interface RepoOptions {
@@ -354,6 +356,7 @@ export class Repo {
       put: (rec) => this.putFinding(rec),
       pending: (projectId) => this.pendingFindings(projectId),
       requestIds: (projectId, host) => this.findingRequestIds(projectId, host),
+      pendingCounts: () => this.pendingCounts(),
     };
   }
 
@@ -828,6 +831,37 @@ export class Repo {
     return rows.flatMap((r) => {
       const id = text(r.request_id);
       return id === undefined ? [] : [id];
+    });
+  }
+
+  private async pendingCounts(): Promise<Map<string, number>> {
+    const rows = await this.all<{ project_id: unknown; n: unknown }>(
+      "SELECT project_id, COUNT(*) AS n FROM created_findings WHERE state = 'pending' GROUP BY project_id",
+    );
+    const out = new Map<string, number>();
+    for (const r of rows) {
+      const id = text(r.project_id);
+      if (id !== undefined) out.set(id, Number(r.n));
+    }
+    return out;
+  }
+
+  /**
+   * The projects whose saved state lists server jobs that were running: what the plugin left on the server when it was
+   * last unloaded, as Caido has no unload event. A state that cannot be read is left out.
+   */
+  async serverJobProjects(): Promise<string[]> {
+    const rows = await this.serial(() =>
+      this.all<{ project_id: unknown; state_json: unknown }>(
+        "SELECT project_id, state_json FROM project_state ORDER BY rowid",
+      ),
+    );
+    return rows.flatMap((r) => {
+      const id = text(r.project_id);
+      const json = text(r.state_json);
+      if (id === undefined || json === undefined) return [];
+      const { runningServerJobs, ok } = stateOf(json);
+      return ok && runningServerJobs.length > 0 ? [id] : [];
     });
   }
 

@@ -1,0 +1,734 @@
+/* eslint-disable compat/compat -- tests run in Node */
+import {
+  exportJson,
+  hostResult,
+  type HostResult,
+  JobRunner,
+  OFF_FOR_PROJECT,
+  pendingText,
+  PRIVATE_HINT,
+} from "core";
+import type {
+  JobsDto,
+  PendingDto,
+  ProjectDto,
+  RadarApi,
+  RowsDelta,
+} from "shared";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { NOT_WIRED } from "../src/services/api";
+import { NO_PROJECT } from "../src/services/plugin";
+import { type RadarService, startRadar } from "../src/services/radar-service";
+import { Repo } from "../src/storage/repo";
+import { migrate } from "../src/storage/schema";
+
+import type { Answer } from "./fakes/fake-requests";
+import { FakeSdk, type Gate, gate, json, START } from "./fakes/fake-sdk";
+import { FakeTrafficSdk } from "./fakes/fake-traffic-sdk";
+import { NodeDb } from "./fakes/node-db";
+
+// Ports the cases of Java HirdmanRadarWiringTest that are not Burp plumbing, and pins the wiring of Task 21.
+// not ported: professionalRegistersEveryPartAndThePassiveCheck: Burp's registrations; "every RadarApi method is wired" checks the RPC.
+// not ported: communityLeavesOutTheScannerAndIssues: Caido has no editions.
+// not ported: theLoginPageViewerMakesBurpsReadOnlyEditorsOnceInEveryEdition: Swing editors; the page shows loginExchange.
+// not ported: oneSchedulerThreadServesEveryTimerAndEndsWithUnload: threads; the one /meta scheduler has its own test.
+// not ported: afterUnloadNoThreadOfThePluginIsLeft: QuickJS has no threads of the plugin's own.
+// not ported: theMenuBarMenuAndTheHotkeysComeAndGoWithThePluginInEveryEdition: Burp's menu bar; Caido's commands are Task 26.
+// not ported: theFirstCopyClaimsTheProjectUntilUnload: Caido loads one copy of a plugin id.
+// not ported: aSecondCopyWarnsAndLeavesTrafficChecksAndAutomaticIssuesToTheFirst: Caido loads one copy of a plugin id.
+// not ported: aBackedOffCopyReadsNoResponsesButStillDropsCredentialedRadarCalls: no second copy; credentials are the guard's (Task 17).
+// not ported: aLoadThatFailsGivesTheProjectBack: no copy claim to give back.
+// not ported: onlyProfessionalHasTheScanner: Caido has no editions.
+// not ported: HirdmanRadarTest.theExtensionNameSaysWhatItDoes: the plugin's name is in caido.config.ts.
+// not ported: HirdmanRadarTest.everyUnloadStepRunsWhenOneFails: Caido's backend has no unload event to run steps from.
+// not ported: HirdmanRadarTest.unloadStepsShareOneBudget: no unload budget without an unload event.
+
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const STEALER = "Host found in infostealer logs";
+
+/** Lets every queued promise and database call run; time does not move. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Moves the clock in steps, letting the work woken at each step run. */
+async function advance(fake: FakeSdk, ms: number, step = 250): Promise<void> {
+  for (let done = 0; done < ms; done += step) {
+    await fake.clock.advance(Math.min(step, ms - done));
+    await settle();
+  }
+}
+
+function checked(host: string, stealer = 3): HostResult {
+  return hostResult({
+    host,
+    domain: "example.com",
+    status: "CHECKED",
+    stealer,
+    checkedAt: START - 60_000,
+  });
+}
+
+/** A check the server could not make: the host is checked again later. */
+function failedCheck(seq: number, host: string): unknown {
+  return {
+    seq,
+    event: "subdomain_check",
+    data: { domain: host, hc_checked: false, findings: [] },
+  };
+}
+
+/** A check event of the server, with one infostealer finding. */
+function checkEvent(seq: number, host: string, root: boolean): unknown {
+  return {
+    seq,
+    event: root ? "domain_check" : "subdomain_check",
+    data: {
+      domain: host,
+      hc_corp_found: 0,
+      hc_origin_found: 0,
+      db_email_count: 0,
+      db_url_count: 0,
+      stealer_count: 3,
+      hc_checked: true,
+      findings: [
+        {
+          kind: "stealer_logs",
+          severity: "high",
+          confidence: "tentative",
+          name: STEALER,
+          detail: "<p>3 records</p>",
+          background: "<p>b</p>",
+          remediation: "<p>r</p>",
+        },
+      ],
+    },
+  };
+}
+
+function page(events: unknown[], next: number, done: boolean): Answer {
+  return json({ events, next, done });
+}
+
+interface World {
+  readonly fake: FakeSdk;
+  readonly radar: RadarService;
+  /** A repo over the same database, for asserts. */
+  readonly repo: Repo;
+}
+
+/** A migrated database, filled by `seed` as an earlier session left it. */
+async function database(
+  seed: (repo: Repo) => Promise<void> = () => Promise.resolve(),
+): Promise<NodeDb> {
+  const db = new NodeDb();
+  await migrate(db);
+  await seed(
+    new Repo(db, {
+      clock: { now: () => START, sleep: () => Promise.resolve() },
+      log: () => undefined,
+    }),
+  );
+  return db;
+}
+
+async function world(
+  o: {
+    current?: string | undefined;
+    db?: NodeDb;
+    names?: Record<string, string>;
+  } = {},
+): Promise<World> {
+  const fake = new FakeSdk(
+    "current" in o ? o.current : A,
+    o.db ?? (await database()),
+  );
+  for (const [id, name] of Object.entries(o.names ?? {})) {
+    fake.names.set(id, name);
+  }
+  const radar = startRadar(fake.backend(), { clock: fake.clock });
+  await radar.started;
+  await settle();
+  const repo = new Repo(fake.db, {
+    clock: fake.clock,
+    log: () => undefined,
+  });
+  return { fake, radar, repo };
+}
+
+/** The hosts saved for a project. */
+function savedHosts(db: NodeDb, projectId: string): string[] {
+  return db
+    .rows("hosts")
+    .filter((r) => r["project_id"] === projectId)
+    .map((r) => String(r["host"]))
+    .sort();
+}
+
+async function rejects(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  throw new Error("expected a rejection");
+}
+
+const services: RadarService[] = [];
+
+afterEach(() => {
+  for (const s of services.splice(0)) s.close();
+  FakeSdk.restore();
+});
+
+async function started(o: Parameters<typeof world>[0] = {}): Promise<World> {
+  const w = await world(o);
+  services.push(w.radar);
+  return w;
+}
+
+describe("backend wiring", () => {
+  it("load sends only meta and the deletes of jobs left running, and keeps rows saved before reload", async () => {
+    const rows = [checked("a.example.com"), checked("b.example.com", 0)];
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, rows, []);
+      await repo.setProjectState(A, { runningServerJobs: ["abc"] });
+    });
+    const w = await started({ db });
+    expect(w.fake.server.log().sort()).toEqual([
+      "DELETE /api/v1/jobs/abc",
+      "GET /api/v1/meta",
+    ]);
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual([]);
+    const snap = await w.fake.call("snapshot");
+    expect(snap.rows.map((r) => r.result.host).sort()).toEqual([
+      "a.example.com",
+      "b.example.com",
+    ]);
+    expect(snap.pluginVersion).toBe("0.3.0");
+    // Nothing more goes out while nothing is asked for.
+    await advance(w.fake, 60_000, 1000);
+    expect(w.fake.server.log()).toHaveLength(2);
+
+    // The same database with the project Private: nothing is sent, and the jobs stay listed for a later load.
+    const privateDb = await database(async (repo) => {
+      await repo.saveRows(A, rows, []);
+      await repo.setProjectState(A, {
+        private: true,
+        runningServerJobs: ["abc"],
+      });
+    });
+    const p = await started({ db: privateDb });
+    await advance(p.fake, 60_000, 1000);
+    expect(p.fake.server.log()).toEqual([]);
+    expect((await p.repo.projectState(A)).runningServerJobs).toEqual(["abc"]);
+    const shown = await p.fake.call("snapshot");
+    expect(shown.rows).toHaveLength(2);
+    expect(shown.project.private).toBe(true);
+    expect(shown.meta.line).toEqual(OFF_FOR_PROJECT);
+  });
+
+  it("project switch mid-job keeps rows and findings in the job's project", async () => {
+    const w = await started({ names: { [A]: "Client A", [B]: "Client B" } });
+    const polls: Gate<Answer>[] = [];
+    w.fake.server.poll = () => {
+      const g = gate<Answer>();
+      polls.push(g);
+      return g.promise;
+    };
+    await w.fake.call("findAndCheck", "example.com", false);
+    await settle();
+    expect(w.fake.server.log()).toEqual([
+      "GET /api/v1/meta",
+      "POST /api/v1/jobs",
+      "GET /api/v1/jobs/job-1?after=0",
+    ]);
+
+    // The user opens B while A's job waits for the server.
+    await w.fake.switchProject(B);
+    await settle();
+    expect(w.fake.sentEvents<ProjectDto>("radar:project").at(-1)).toMatchObject(
+      {
+        projectId: B,
+        projectName: "Client B",
+        private: false,
+      },
+    );
+    polls[0]!.open(
+      page(
+        [
+          checkEvent(1, "example.com", true),
+          checkEvent(2, "vpn.example.com", false),
+        ],
+        2,
+        false,
+      ),
+    );
+    await settle();
+    // Gathered for a second, then planned: A is not open, so the findings wait.
+    await advance(w.fake, 1000);
+    expect(w.fake.caido.titles()).toEqual([]);
+    const pending = w.fake.sentEvents<PendingDto>("radar:pending").at(-1);
+    expect(pending?.projects).toEqual([
+      { projectId: A, projectName: "Client A", findings: 2 },
+    ]);
+    const waiting = pending!.projects[0]!;
+    expect(pendingText(waiting.findings, waiting.projectName)).toBe(
+      "2 findings wait until Client A is open",
+    );
+    // B's jobs strip shows no job of its own and A's job as one of another project.
+    const inB = await w.fake.call("snapshot");
+    expect(inB.jobs).toMatchObject({ jobs: [], otherProjectJobs: 1 });
+    expect(inB.rows).toEqual([]);
+    expect(inB.pending).toEqual(pending);
+
+    // Private in B does not stop A's job: its next poll goes out.
+    await w.fake.call("setPrivate", true);
+    await advance(w.fake, 1000);
+    expect(w.fake.server.log().at(-1)).toBe("GET /api/v1/jobs/job-1?after=2");
+
+    // Back in A the waiting findings are made, in A.
+    await w.fake.switchProject(A);
+    await settle();
+    expect(w.fake.caido.titles()).toEqual([
+      `Hirdman Radar: ${STEALER}`,
+      `Hirdman Radar: ${STEALER}`,
+    ]);
+    expect(w.fake.sentEvents<PendingDto>("radar:pending").at(-1)).toEqual({
+      projects: [],
+    });
+    const inA = await w.fake.call("snapshot");
+    expect(inA.rows.map((r) => r.result.host).sort()).toEqual([
+      "example.com",
+      "vpn.example.com",
+    ]);
+    expect(inA.jobs.jobs).toHaveLength(1);
+    expect(inA.jobs.otherProjectJobs).toBe(0);
+
+    // Private in A, the job's own project, stops it before its next request; not even a delete goes out.
+    await w.fake.call("setPrivate", true);
+    const sentBefore = w.fake.server.log().length;
+    polls[1]!.open(page([], 2, false));
+    await advance(w.fake, 5000);
+    expect(w.fake.server.log()).toHaveLength(sentBefore);
+    const jobs = w.fake.sentEvents<JobsDto>("radar:jobs").at(-1);
+    expect(jobs?.jobs[0]).toMatchObject({
+      state: "FAILED",
+      status: `Failed: ${JobRunner.OFF_MID_JOB}`,
+    });
+
+    // The rows are saved in A, never in B.
+    await settle();
+    expect(savedHosts(w.fake.db, A)).toEqual([
+      "example.com",
+      "vpn.example.com",
+    ]);
+    expect(savedHosts(w.fake.db, B)).toEqual([]);
+  });
+
+  it("Private in a project blocks find, check, saved scan, meta, traffic and recheck", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+      await repo.setProjectState(A, { private: true, scopeId: "s1" });
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set(["new.example.com", "a.example.com"]));
+    w.fake.caido.traffic("new.example.com", "/");
+    await w.fake.call("setOptions", { watchTraffic: true });
+    // The domain field says it under the field, as Burp did; the other actions say it as the server line does.
+    for (const r of [
+      w.fake.call("findAndCheck", "example.com", false),
+      w.fake.call("findSubdomains", "example.com", true),
+      w.fake.call("showSavedScan", "example.com"),
+    ]) {
+      expect(await rejects(r)).toBe(PRIVATE_HINT);
+    }
+    const refusals = [
+      w.fake.call("checkHosts", ["a.example.com"], false),
+      w.fake.call("checkHosts", ["a.example.com"], true),
+      w.fake.call("checkTop", 10, "example.com"),
+      w.fake.call("checkInScope"),
+    ];
+    for (const r of refusals) {
+      expect(await rejects(r)).toBe(OFF_FOR_PROJECT.text);
+    }
+    // Traffic of a new in-scope host: not queued while the project is Private.
+    const traffic = new FakeTrafficSdk(A);
+    for (let i = 0; i < 3; i++) {
+      const p = traffic.pair({
+        host: "new.example.com",
+        contentType: "text/html",
+      });
+      w.fake.deliver(p.request, p.response);
+    }
+    // An hour and more: no /meta, no traffic batch.
+    await advance(w.fake, 2 * 3_600_000, 60_000);
+    expect(w.fake.server.log()).toEqual([]);
+    expect((await w.fake.call("snapshot")).jobs.jobs).toEqual([]);
+
+    // A re-check queued before Private was ticked does not send either.
+    const r = await started({});
+    r.fake.server.poll = () =>
+      page(
+        [
+          checkEvent(1, "a.example.com", false),
+          failedCheck(2, "b.example.com"),
+          { seq: 3, event: "done", data: {} },
+        ],
+        3,
+        true,
+      );
+    await r.fake.call("checkHosts", ["a.example.com", "b.example.com"], false);
+    await advance(r.fake, 3000);
+    const before = r.fake.server.log();
+    expect(before.at(-1)).toBe("GET /api/v1/jobs/job-1?after=0");
+    const recheck = r.fake.sentEvents<JobsDto>("radar:jobs").at(-1)?.jobs;
+    expect(recheck?.map((j) => j.state)).toEqual(["DONE", "WAITING"]);
+    await r.fake.call("setPrivate", true);
+    await advance(r.fake, JobRunner.RECHECK_DELAY_MS + 10_000, 5000);
+    expect(r.fake.server.log()).toEqual(before);
+    expect(
+      r.fake
+        .sentEvents<JobsDto>("radar:jobs")
+        .at(-1)
+        ?.jobs.map((j) => j.status),
+    ).toContain(`Failed: ${JobRunner.OFF_FOR_PROJECT}`);
+  });
+
+  it("running server job ids are saved while a job runs and cleared when it ends", async () => {
+    const w = await started();
+    const poll = gate<Answer>();
+    w.fake.server.poll = () => poll.promise;
+    await w.fake.call("checkHosts", ["a.example.com"], false);
+    await settle();
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual(["job-1"]);
+    poll.open(
+      page(
+        [
+          checkEvent(1, "a.example.com", false),
+          { seq: 2, event: "done", data: {} },
+        ],
+        2,
+        true,
+      ),
+    );
+    await settle();
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual([]);
+
+    // A cancelled job: its id stays listed until the delete has settled.
+    const hold = gate<Answer>();
+    w.fake.server.poll = () => hold.promise;
+    await w.fake.call("checkHosts", ["b.example.com"], false);
+    await settle();
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual(["job-2"]);
+    const job = (await w.fake.call("snapshot")).jobs.jobs.find(
+      (j) => j.state === "RUNNING",
+    );
+    await w.fake.call("cancelJob", job!.id);
+    await settle();
+    expect(w.fake.server.log()).toContain("DELETE /api/v1/jobs/job-2");
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual([]);
+  });
+
+  it("findAndCheck normalises a pasted URL to its domain", async () => {
+    const w = await started();
+    w.fake.server.poll = () => gate<Answer>().promise;
+    await w.fake.call(
+      "findAndCheck",
+      "  https://user@WWW.Example.com:8443/login?next=1#top ",
+      false,
+    );
+    await w.fake.call("findSubdomains", "*.example.org", false);
+    await w.fake.call("showSavedScan", "//example.net/path");
+    const jobs = (await w.fake.call("snapshot")).jobs.jobs;
+    expect(jobs.map((j) => j.name)).toEqual([
+      "Find and check: www.example.com",
+      "Find subdomains: example.org",
+      "Saved scan: example.net",
+    ]);
+    expect(await rejects(w.fake.call("findAndCheck", "10.0.0.1", false))).toBe(
+      "Enter a domain name like example.com. IP addresses cannot be checked.",
+    );
+    expect(await rejects(w.fake.call("findAndCheck", " ", false))).toBe(
+      "Enter a domain name like example.com. IP addresses cannot be checked.",
+    );
+    expect(
+      await rejects(w.fake.call("findSubdomains", "srv01.corp.local", false)),
+    ).toBe("srv01.corp.local is an internal name; the server cannot check it.");
+    expect((await w.fake.call("snapshot")).jobs.jobs).toHaveLength(3);
+  });
+
+  it("every RadarApi method is wired", async () => {
+    const w = await started();
+    const calls: { [K in keyof RadarApi]: () => Promise<unknown> } = {
+      snapshot: () => w.fake.call("snapshot"),
+      findAndCheck: () => w.fake.call("findAndCheck", "x", false),
+      findSubdomains: () => w.fake.call("findSubdomains", "x", false),
+      showSavedScan: () => w.fake.call("showSavedScan", "x"),
+      checkHosts: () => w.fake.call("checkHosts", [], false),
+      checkTop: () => w.fake.call("checkTop", 1),
+      checkInScope: () => w.fake.call("checkInScope"),
+      cancelJob: () => w.fake.call("cancelJob", 0),
+      retryJob: () => w.fake.call("retryJob", 0),
+      removeFinished: () => w.fake.call("removeFinished"),
+      createFindings: () => w.fake.call("createFindings", []),
+      triage: () => w.fake.call("triage", []),
+      remove: () => w.fake.call("remove", []),
+      setPrivate: () => w.fake.call("setPrivate", false),
+      setScope: () => w.fake.call("setScope", undefined),
+      getOptions: () => w.fake.call("getOptions"),
+      setOptions: () => w.fake.call("setOptions", {}),
+      exportFile: () => w.fake.call("exportFile", "json"),
+      importJson: () => w.fake.call("importJson", "{}"),
+      copyText: () => w.fake.call("copyText", "hosts", []),
+      diagnostics: () => w.fake.call("diagnostics"),
+      loginExchange: () => w.fake.call("loginExchange", "x"),
+      hostFacts: () => w.fake.call("hostFacts", "x"),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      const outcome = await call().then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      );
+      expect(outcome, name).not.toBe(NOT_WIRED);
+    }
+  });
+
+  it("savedResultsLoadOnTheirOwnThreadWhichEndsByUnload", async () => {
+    // Caido's init is not async: it registers the API at once and the saved results load after it returns.
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prepare = db.prepare.bind(db);
+    db.prepare = async (sql) => {
+      await held;
+      return prepare(sql);
+    };
+    const fake = new FakeSdk(A, db);
+    const radar = startRadar(fake.backend(), { clock: fake.clock });
+    services.push(radar);
+    expect(fake.registered.size).toBe(23);
+    const snap = fake.call("snapshot");
+    await settle();
+    let shown = false;
+    void snap.then(() => {
+      shown = true;
+    });
+    await settle();
+    expect(shown, "the snapshot waits for the saved results").toBe(false);
+    release();
+    expect((await snap).rows.map((r) => r.result.host)).toEqual([
+      "a.example.com",
+    ]);
+  });
+
+  it("unloadStopsWhatInitializeStarted", async () => {
+    const w = await started();
+    w.radar.close();
+    services.splice(services.indexOf(w.radar), 1);
+    const sent = w.fake.server.log().length;
+    await advance(w.fake, 2 * 3_600_000, 60_000);
+    expect(w.fake.server.log()).toHaveLength(sent);
+    expect(w.fake.logs.filter((l) => l.startsWith("error"))).toEqual([]);
+  });
+
+  it("theFirstCopyReadsResponses", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("vpn.example.com")], []);
+    });
+    const w = await started({ db });
+    const traffic = new FakeTrafficSdk(A);
+    const p = traffic.pair({
+      host: "vpn.example.com",
+      path: "/login",
+      contentType: "text/html",
+      body: '<form><input type="password" name="p"></form>',
+    });
+    w.fake.deliver(p.request, p.response);
+    await advance(w.fake, 1000);
+    const row = await w.fake.call("hostFacts", "vpn.example.com");
+    expect(row?.result.login?.path).toBe("/login");
+    expect(
+      w.fake
+        .sentEvents<RowsDelta>("radar:rows")
+        .some((d) => d.rows.some((r) => r.result.login !== undefined)),
+    ).toBe(true);
+  });
+
+  it("/meta is asked at start, after a finished job and hourly, never while the current project is Private", async () => {
+    const w = await started();
+    const metas = (): number =>
+      w.fake.server.log().filter((l) => l === "GET /api/v1/meta").length;
+    expect(metas()).toBe(1);
+    w.fake.server.poll = () =>
+      page(
+        [
+          checkEvent(1, "a.example.com", false),
+          { seq: 2, event: "done", data: {} },
+        ],
+        2,
+        true,
+      );
+    await w.fake.call("checkHosts", ["a.example.com"], false);
+    await advance(w.fake, 15_000, 500);
+    expect(metas(), "once after the job").toBe(2);
+    await advance(w.fake, 3_600_000, 60_000);
+    expect(metas(), "once in the hour").toBe(3);
+    await w.fake.call("setPrivate", true);
+    await advance(w.fake, 3 * 3_600_000, 60_000);
+    expect(metas()).toBe(3);
+    const meta = (await w.fake.call("snapshot")).meta;
+    expect(meta.line).toEqual(OFF_FOR_PROJECT);
+  });
+
+  it("a scope change re-asks the scope of every host and a new host asks only for itself", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(
+        A,
+        [checked("a.example.com"), checked("b.example.com")],
+        [],
+      );
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    w.fake.scopes.set("s2", new Set(["b.example.com"]));
+    const scopes = (
+      rows: readonly { result: HostResult; marks: { inScope?: boolean } }[],
+    ) => Object.fromEntries(rows.map((r) => [r.result.host, r.marks.inScope]));
+    expect(scopes((await w.fake.call("snapshot")).rows)).toEqual({
+      "a.example.com": undefined,
+      "b.example.com": undefined,
+    });
+    await w.fake.call("setScope", "s1");
+    await advance(w.fake, 250);
+    const first = w.fake.sentEvents<RowsDelta>("radar:rows").at(-1);
+    expect(scopes(first!.rows)).toEqual({
+      "a.example.com": true,
+      "b.example.com": false,
+    });
+    expect((await w.repo.projectState(A)).scopeId).toBe("s1");
+    await w.fake.call("setScope", "s2");
+    await advance(w.fake, 250);
+    expect(
+      scopes(w.fake.sentEvents<RowsDelta>("radar:rows").at(-1)!.rows),
+    ).toEqual({
+      "a.example.com": false,
+      "b.example.com": true,
+    });
+    // Asked once per host for each scope, however often the rows are shown.
+    await w.fake.call("snapshot");
+    await w.fake.call("snapshot");
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(2);
+    expect(
+      await w.fake.call("importJson", exportOf(["c.example.com"])),
+    ).toMatchObject({ kind: "imported", hosts: 1 });
+    await advance(w.fake, 250);
+    expect(w.fake.scopeAsked.get("c.example.com")).toBe(1);
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(2);
+  });
+
+  it("a project whose saved results cannot be loaded says so and loads when it is opened again", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    db.failReadWhen = (sql) =>
+      sql.includes("FROM hosts") ? new Error("database is locked") : undefined;
+    const w = await started({ db });
+    const first = await w.fake.call("snapshot");
+    expect(first.project).toMatchObject({
+      loadFailed: true,
+      savingFails: true,
+    });
+    expect(first.rows).toEqual([]);
+    db.failReadWhen = undefined;
+    await w.fake.switchProject(B);
+    await w.fake.switchProject(A);
+    await settle();
+    const again = await w.fake.call("snapshot");
+    expect(again.project).toMatchObject({
+      loadFailed: false,
+      savingFails: false,
+    });
+    expect(again.rows.map((r) => r.result.host)).toEqual(["a.example.com"]);
+  });
+
+  it("a Private tick that cannot be saved stays in force and says so", async () => {
+    const w = await started();
+    w.fake.db.failWhen = (sql) =>
+      sql.includes("project_state") ? new Error("disk full") : undefined;
+    expect(await rejects(w.fake.call("setPrivate", true))).toBe("disk full");
+    const snap = await w.fake.call("snapshot");
+    expect(snap.project).toMatchObject({
+      private: true,
+      privateSaveFailed: true,
+    });
+    expect(
+      await rejects(w.fake.call("findAndCheck", "example.com", false)),
+    ).toBe(PRIVATE_HINT);
+    expect(
+      await rejects(w.fake.call("checkHosts", ["a.example.com"], false)),
+    ).toBe(OFF_FOR_PROJECT.text);
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+  });
+
+  it("without an open project nothing is shown, queued or sent", async () => {
+    const w = await started({ current: undefined });
+    const snap = await w.fake.call("snapshot");
+    expect(snap.project).toEqual({
+      private: false,
+      loadFailed: false,
+      savingFails: false,
+      privateSaveFailed: false,
+    });
+    expect(snap.rows).toEqual([]);
+    expect(
+      await rejects(w.fake.call("findAndCheck", "example.com", false)),
+    ).toBe(NO_PROJECT);
+    expect(await rejects(w.fake.call("setPrivate", true))).toBe(NO_PROJECT);
+    await advance(w.fake, 3_600_000, 60_000);
+    expect(w.fake.server.log()).toEqual([]);
+  });
+
+  it("diagnostics give the real facts and no project data", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    const w = await started({ db });
+    const text = await w.fake.call("diagnostics");
+    expect(text).toContain("Plugin: 0.3.0\n");
+    expect(text).toContain("Caido: 0.60.0\n");
+    expect(text).toMatch(/\nOS: \S/);
+    expect(text).toContain("Direct connection: off\n");
+    expect(text).toContain("Results: 1 rows, 0 jobs\n");
+    expect(text).not.toContain("example.com");
+  });
+});
+
+/** An export of this plugin with checked hosts. */
+function exportOf(hosts: readonly string[]): string {
+  return exportJson(
+    hosts.map((host) =>
+      hostResult({
+        host,
+        domain: "example.com",
+        status: "CLEAN",
+        checkedAt: START - 60_000,
+      }),
+    ),
+    {
+      inScope: () => false,
+      nowMs: START,
+      version: "0.3.0",
+      domain: "example.com",
+      site: undefined,
+    },
+  );
+}

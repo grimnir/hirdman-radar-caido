@@ -394,6 +394,44 @@ describe("CaidoFindings", () => {
     ).toBe(mailLogin);
   });
 
+  it("loginExchange gives the stored login page's request and response, in the open project only", async () => {
+    const w = await world();
+    w.caido.traffic(VPN, "/login", { response: FORM_PAGE });
+    const noted = w.caido.traffic(VPN, "/login?next=%2F", {
+      response: FORM_PAGE,
+    });
+    const shown = await w.findings.loginExchange(P1, VPN, LOGIN_PAGE, noted);
+    expect(shown?.request.getRaw().toText()).toBe(
+      `GET /login?next=%2F HTTP/1.1\r\nHost: ${VPN}\r\n\r\n`,
+    );
+    expect(shown?.response?.getRaw().toText()).toContain('type="password"');
+    // Without the id the traffic noted, the stored login page is looked up as for its finding.
+    const looked = await w.findings.loginExchange(
+      P1,
+      VPN,
+      LOGIN_PAGE,
+      undefined,
+    );
+    expect(looked?.request.getPath()).toBe("/login");
+    expect(
+      await w.findings.loginExchange(
+        P1,
+        "mail.example.com",
+        LOGIN_PAGE,
+        undefined,
+      ),
+    ).toBeUndefined();
+    w.caido.current = P2;
+    const calls = w.caido.calls.length;
+    expect(
+      await w.findings.loginExchange(P1, VPN, LOGIN_PAGE, noted),
+    ).toBeUndefined();
+    expect(
+      w.caido.calls.slice(calls),
+      "nothing is read in another project",
+    ).toEqual([]);
+  });
+
   it("a login finding finds the stored login page when the traffic gave no id", async () => {
     const w = await world();
     // Under the login path, case ignored, but another page: "/Login/old" is the page "/Login/".

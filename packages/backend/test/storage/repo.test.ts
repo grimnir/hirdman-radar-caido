@@ -219,6 +219,46 @@ describe("repo", () => {
     expect(await s.repo.orphanProjects([])).toBe(6);
   });
 
+  it("serverJobProjects lists the projects with server jobs left running, each once", async () => {
+    const s = await setup();
+    expect(await s.repo.serverJobProjects()).toEqual([]);
+    await s.repo.setProjectState(P1, { runningServerJobs: ["abc", "def"] });
+    await s.repo.setProjectState(P2, { private: true });
+    await s.repo.setProjectState("gone-1", { runningServerJobs: ["x"] });
+    await s.repo.setProjectState("gone-1", { runningServerJobs: [] });
+    s.db.sync.exec(
+      "INSERT INTO project_state (project_id, private, state_json) VALUES ('odd', 0, '{not json')",
+    );
+    expect(await s.repo.serverJobProjects()).toEqual([P1]);
+  });
+
+  it("pendingCounts counts the pending findings of every project", async () => {
+    const s = await setup();
+    expect(await s.repo.findings.pendingCounts()).toEqual(new Map());
+    const put = (
+      projectId: string,
+      host: string,
+      state: "pending" | "created",
+    ) =>
+      s.repo.findings.put({
+        projectId,
+        host,
+        kind: "stealer_logs",
+        state,
+        payload: plannedFinding(host, "stealer_logs"),
+      });
+    await put(P1, "a.example.com", "pending");
+    await put(P1, "b.example.com", "pending");
+    await put(P1, "c.example.com", "created");
+    await put(P2, "a.example.com", "pending");
+    expect(await s.repo.findings.pendingCounts()).toEqual(
+      new Map([
+        [P1, 2],
+        [P2, 1],
+      ]),
+    );
+  });
+
   it("settings are global and come back as they were saved", async () => {
     const s = await setup();
     expect(await s.repo.getSetting("options")).toBeUndefined();

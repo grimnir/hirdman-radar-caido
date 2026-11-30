@@ -1,4 +1,5 @@
 import type {
+  DomainsDelta,
   JobsDto,
   MetaDto,
   PendingDto,
@@ -10,6 +11,8 @@ import type {
 export type RadarEvents = {
   /** At most one per project every 250 ms. */
   "radar:rows": RowsDelta;
+  /** At most one per project every 250 ms. */
+  "radar:domains": DomainsDelta;
   "radar:jobs": JobsDto;
   "radar:meta": MetaDto;
   "radar:project": ProjectDto;

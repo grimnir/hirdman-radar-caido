@@ -66,12 +66,16 @@ interface StoredFinding {
 type Fail = (what: string) => Error | undefined;
 
 function requestOf(r: StoredRequest): Request {
+  const target = r.query === "" ? r.path : `${r.path}?${r.query}`;
   return {
     getId: () => r.id,
     getHost: () => r.host,
     getMethod: () => r.method,
     getPath: () => r.path,
     getQuery: () => r.query,
+    getRaw: () => ({
+      toText: () => `${r.method} ${target} HTTP/1.1\r\nHost: ${r.host}\r\n\r\n`,
+    }),
   } as unknown as Request;
 }
 
@@ -84,9 +88,15 @@ function responseOf(r: StoredResponse, read: () => void): Response {
     return found === undefined ? undefined : [r.headers[found] ?? ""];
   };
   const bytes = Uint8Array.from(Buffer.from(r.body, "latin1"));
+  const head = Object.entries(r.headers)
+    .map(([name, value]) => `${name}: ${value}\r\n`)
+    .join("");
   return {
     getCode: () => r.code,
     getHeader: header,
+    getRaw: () => ({
+      toText: () => `HTTP/1.1 ${String(r.code)} OK\r\n${head}\r\n${r.body}`,
+    }),
     getBody: () => ({
       length: r.length ?? bytes.length,
       toRaw: () => {
@@ -110,7 +120,7 @@ function findingOf(f: StoredFinding): Finding {
 
 const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const FILTER = new RegExp(
-  String.raw`^req\.host\.eq:${QUOTED}(?: and req\.method\.eq:${QUOTED} and resp\.code\.gt:0)?(?: and req\.path\.like:${QUOTED})?$`,
+  String.raw`^req\.host\.eq:${QUOTED}(?: and req\.method\.eq:${QUOTED})?( and resp\.code\.gt:0)?(?: and req\.path\.like:${QUOTED})?$`,
 );
 
 function unquote(s: string | undefined): string | undefined {
@@ -118,25 +128,27 @@ function unquote(s: string | undefined): string | undefined {
 }
 
 /**
- * What a filter the plugin writes asks for: req.host.eq:"<host>"; optionally and req.method.eq:"<method>" and
- * resp.code.gt:0, which keeps requests of that method with a response; optionally and req.path.like:"<prefix>%", which
- * matches a path starting with the prefix, case ignored. Caido reads them so (checked on caido-cli).
+ * What a filter the plugin writes asks for: req.host.eq:"<host>"; optionally and req.method.eq:"<method>"; optionally
+ * and resp.code.gt:0, which keeps requests with a response; optionally and req.path.like:"<prefix>%", which matches a
+ * path starting with the prefix, case ignored. Caido reads them so (checked on caido-cli).
  */
 function matcher(filter: string): (r: StoredRequest) => boolean {
+  if (filter === "") return () => true;
   const m = FILTER.exec(filter);
   if (m === null)
     throw new Error(`the fake does not read the filter ${filter}`);
   const host = unquote(m[1]);
   const method = unquote(m[2]);
-  const like = unquote(m[3]);
+  const answered = m[3] !== undefined;
+  const like = unquote(m[4]);
   if (like !== undefined && !like.endsWith("%")) {
     throw new Error(`the fake reads only prefix likes: ${like}`);
   }
   const prefix = like?.slice(0, -1).toLowerCase();
   return (r) =>
     r.host === host &&
-    (method === undefined ||
-      (r.method === method && r.response !== undefined)) &&
+    (method === undefined || r.method === method) &&
+    (!answered || r.response !== undefined) &&
     (prefix === undefined || r.path.toLowerCase().startsWith(prefix));
 }
 
@@ -301,9 +313,14 @@ export class FakeFindingsSdk {
         let filter: string | undefined;
         let order = "";
         let first = Number.POSITIVE_INFINITY;
+        let after: string | undefined;
         const q = {
           filter: (f: string) => {
             filter = f;
+            return q;
+          },
+          after: (cursor: string) => {
+            after = cursor;
             return q;
           },
           descending: (target: string, field: string) => {
@@ -322,20 +339,30 @@ export class FakeFindingsSdk {
             const e = this.failQuery?.(filter ?? "");
             if (e !== undefined) return Promise.reject(e);
             const matches = matcher(filter ?? "");
-            const items = this.requests
-              .filter(
-                (r) =>
-                  matches(r) &&
-                  (this.queryShowsPluginRecords || r.source !== "PLUGIN"),
-              )
-              .reverse()
-              .slice(0, first)
-              .map((r) => ({
-                cursor: r.id,
-                request: requestOf(r),
-                ...this.responseOf(r),
-              }));
-            return Promise.resolve({ items } as unknown as RequestsConnection);
+            const listed = this.requests.filter(
+              (r) =>
+                matches(r) &&
+                (this.queryShowsPluginRecords || r.source !== "PLUGIN"),
+            );
+            // Newest first when asked so, else in the order they were stored; a cursor is a request's place in that order.
+            const ordered = order === "" ? listed : listed.reverse();
+            const from =
+              after === undefined
+                ? 0
+                : ordered.findIndex((r) => r.id === after) + 1;
+            const taken = ordered.slice(from, from + first);
+            const items = taken.map((r) => ({
+              cursor: r.id,
+              request: requestOf(r),
+              ...this.responseOf(r),
+            }));
+            return Promise.resolve({
+              items,
+              pageInfo: {
+                hasNextPage: from + taken.length < ordered.length,
+                endCursor: taken.at(-1)?.id ?? "",
+              },
+            } as unknown as RequestsConnection);
           },
         };
         return q as unknown as RequestsQuery;

@@ -72,7 +72,7 @@ interface TrafficStats {
   readonly maxMs: number;
 }
 
-interface TrafficHook {
+export interface TrafficHook {
   stats(): TrafficStats;
   /** The Traffic column of a host of the project's table: true with traffic, false without, undefined while not known. */
   traffic(projectId: string, host: string): boolean | undefined;

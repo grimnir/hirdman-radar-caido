@@ -430,6 +430,27 @@ export class CaidoFindings {
   }
 
   /**
+   * The stored request and response of the host's login page, for the page's read-only view: the request the traffic
+   * noted, else the one the login finding would show (see loginAnchor). Undefined when none is stored or `projectId` is
+   * not the current project, whose requests Caido would not give.
+   */
+  async loginExchange(
+    projectId: string,
+    host: string,
+    login: LoginPage,
+    notedId: string | undefined,
+  ): Promise<{ request: Request; response?: Response } | undefined> {
+    if (!(await this.isCurrent(projectId))) return undefined;
+    const anchor = await this.loginAnchor(projectId, host, login, notedId);
+    if (anchor === undefined) return undefined;
+    const stored = await this.sdk.requests.get(anchor.id);
+    if (stored === undefined) return undefined;
+    return stored.response === undefined
+      ? { request: stored.request }
+      : { request: stored.request, response: stored.response };
+  }
+
+  /**
    * How many findings of other reporters Caido holds for each of the hosts in the current project, read anew; none
    * without a current project. Hidden findings are not counted. The counts are kept for findingCreated.
    */

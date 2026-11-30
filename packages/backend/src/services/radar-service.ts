@@ -1,0 +1,425 @@
+import * as os from "os";
+
+import {
+  type Clock,
+  diagnostics,
+  domainAsk,
+  importantCount,
+  type Job,
+  type JobKind,
+  jobStateFinished,
+  NONE_LEFT,
+  normalize,
+  NOT_A_DOMAIN,
+  type Options,
+  parseTriageStatus,
+  planFindings,
+  restHosts,
+  scopeCheckPlan,
+  serverHost,
+  StatusText,
+  triage,
+} from "core";
+import type {
+  CopyKind,
+  ExportKind,
+  HostFactsDto,
+  ImportResult,
+  LoginExchange,
+  RadarApi,
+  ScopeCheckDto,
+  Snapshot,
+} from "shared";
+
+import { projectIds } from "../caido/graphql";
+import type { BackendSDK } from "../types";
+
+import { registerApi } from "./api";
+import { RadarPlugin } from "./plugin";
+import type { ProjectData } from "./project-data";
+import { copyText, exportText, importInto, rowsOf } from "./results-api";
+
+/** Requests read per page, and pages at most, when "Check in-scope hosts" collects the hosts of the project. */
+const SCOPE_PAGE = 500;
+const SCOPE_PAGES = 100;
+/** Distinct hosts "Check in-scope hosts" collects at most. */
+const SCOPE_HOSTS = 10_000;
+/** Characters of a login page's request or response the page gets at most. */
+const EXCHANGE_CHARS = 1_000_000;
+
+const SCOPE_SAVE_FAILED = "Hirdman Radar: the scope could not be saved";
+const PRIVATE_SAVE_FAILED =
+  "Hirdman Radar: the Private switch could not be saved; it is on until the plugin is reloaded";
+const ORPHANS_FAILED =
+  "Hirdman Radar: the projects Caido lists could not be read";
+
+/** The OS line of the diagnostics: the system's name and release, without the machine's name. */
+function osName(): string {
+  try {
+    return `${os.type()} ${os.release()}`;
+  } catch {
+    return "unknown";
+  }
+}
+
+function capped(text: string): string {
+  return text.length <= EXCHANGE_CHARS ? text : text.slice(0, EXCHANGE_CHARS);
+}
+
+interface StartOptions {
+  readonly clock: Clock;
+}
+
+/**
+ * The RadarApi the page calls, which always acts on the current Caido project, over the plugin's parts (RadarPlugin)
+ * and what the page is sent (PageView). Registered with Caido's RPC before anything is loaded: each call waits for the
+ * start.
+ */
+export class RadarService implements RadarApi {
+  /** Resolves once the database, the settings and the current project are loaded; never rejects. */
+  readonly started: Promise<void>;
+  private readonly p: RadarPlugin;
+
+  constructor(sdk: BackendSDK, o: StartOptions) {
+    this.p = new RadarPlugin(sdk, o.clock);
+    this.started = this.p.started;
+    registerApi(sdk, this);
+  }
+
+  /** A job of the current project; other projects' jobs are not the page's to change. */
+  private jobOf(id: number): Job | undefined {
+    const project = this.p.current?.id;
+    return this.p.queue
+      .jobs()
+      .find((j) => j.id === id && j.projectId === project);
+  }
+
+  async snapshot(): Promise<Snapshot> {
+    await this.started;
+    const c = this.p.current;
+    const pd = c === undefined ? undefined : await this.p.projects.get(c.id);
+    return this.p.view.snapshot(pd);
+  }
+
+  /** Port of Java RadarTab.submit: the typed text gives the domain, or the reason nothing is queued. */
+  private async domainJob(
+    kind: JobKind,
+    raw: string,
+    rescan: boolean,
+  ): Promise<void> {
+    const pd = await this.p.here();
+    const ask = domainAsk(raw, this.p.switch.isPrivate(pd.id));
+    if (ask.kind === "problem") {
+      throw new Error(ask.text === "" ? NOT_A_DOMAIN : ask.text);
+    }
+    // A saved scan is never rescanned: it sends no check.
+    this.p.queue.submit(
+      kind,
+      ask.domain,
+      [],
+      kind !== "SAVED_SCAN" && rescan,
+      pd.id,
+    );
+  }
+
+  findAndCheck(domainOrUrl: string, rescan: boolean): Promise<void> {
+    return this.domainJob("FIND_AND_CHECK", domainOrUrl, rescan);
+  }
+
+  findSubdomains(d: string, rescan: boolean): Promise<void> {
+    return this.domainJob("FIND_SUBDOMAINS", d, rescan);
+  }
+
+  showSavedScan(d: string): Promise<void> {
+    return this.domainJob("SAVED_SCAN", d, false);
+  }
+
+  async checkHosts(hosts: string[], again: boolean): Promise<void> {
+    const pd = await this.p.sending();
+    if (hosts.length === 0) return;
+    if (again) this.p.queue.checkAgain(hosts, pd.id);
+    else this.p.queue.submit("CHECK_HOSTS", undefined, hosts, false, pd.id);
+  }
+
+  /** Port of Java RadarTab's "Check the most important": as many as this hour allows, asked afresh. */
+  async checkTop(n: number, domain?: string): Promise<void> {
+    const pd = await this.p.sending();
+    const rows =
+      domain === undefined
+        ? pd.store.all()
+        : pd.store.domain(normalize(domain) ?? domain);
+    const ordered = restHosts(rows, (h) => this.p.view.scopeOf(pd, h) === true);
+    if (ordered.length === 0 || n <= 0) return;
+    const limits = await this.p.status.limitsNow(this.p.statusOptions(pd.id));
+    const count = Math.min(
+      Math.floor(n),
+      importantCount(limits, ordered.length),
+    );
+    if (count <= 0) throw new Error(NONE_LEFT);
+    this.p.queue.submit(
+      "CHECK_HOSTS",
+      undefined,
+      ordered.slice(0, count),
+      false,
+      pd.id,
+    );
+  }
+
+  /** Port of Java ScopeCheckButton's plan: the hosts of the project's requests in its scope; nothing is sent here. */
+  async checkInScope(): Promise<ScopeCheckDto> {
+    const pd = await this.p.sending();
+    const hosts = await this.scopeHosts(pd);
+    const plan = scopeCheckPlan(
+      hosts,
+      serverHost(this.p.settings.options()),
+      (h) => pd.store.lastChecked(h),
+      this.p.clock.now(),
+    );
+    const limits =
+      plan.hosts.length === 0
+        ? undefined
+        : await this.p.status.limitsNow(this.p.statusOptions(pd.id));
+    return {
+      hosts: plan.hosts,
+      recent: plan.recent,
+      internal: plan.internal,
+      ...(limits?.hostsLeft === undefined
+        ? {}
+        : { hostsLeft: limits.hostsLeft }),
+    };
+  }
+
+  /** The distinct hosts of the project's requests in its scope; none without a scope. */
+  private async scopeHosts(pd: ProjectData): Promise<string[]> {
+    if (pd.scopeId === undefined) return [];
+    const hosts = new Set<string>();
+    let after: string | undefined;
+    for (let page = 0; page < SCOPE_PAGES; page++) {
+      let q = this.p.sdk.requests.query().first(SCOPE_PAGE);
+      if (after !== undefined) q = q.after(after);
+      const found = await q.execute();
+      for (const item of found.items) {
+        if (hosts.size >= SCOPE_HOSTS) break;
+        hosts.add(item.request.getHost().toLowerCase());
+      }
+      if (!found.pageInfo.hasNextPage || hosts.size >= SCOPE_HOSTS) break;
+      after = found.pageInfo.endCursor;
+    }
+    return [...hosts].filter((h) => this.p.view.scopeOf(pd, h) === true);
+  }
+
+  async cancelJob(id: number): Promise<void> {
+    await this.started;
+    const job = this.jobOf(id);
+    if (job !== undefined) this.p.queue.cancel(job);
+  }
+
+  async retryJob(id: number): Promise<void> {
+    await this.started;
+    const job = this.jobOf(id);
+    if (job === undefined) return;
+    if (job.state === "RETRYING") this.p.queue.retryNow(job);
+    else this.p.queue.retry(job);
+  }
+
+  /** The finished jobs of the current project; other projects' jobs stay. */
+  async removeFinished(): Promise<void> {
+    await this.started;
+    const project = this.p.current?.id;
+    for (const j of this.p.queue.jobs()) {
+      if (j.projectId === project && jobStateFinished(j.state)) {
+        this.p.queue.remove(j);
+      }
+    }
+  }
+
+  /** Port of Java "Create issues for selected hosts": goes by what Caido has now, so deleted findings come back. */
+  async createFindings(hosts: string[]): Promise<number> {
+    const pd = await this.p.here();
+    const rows = rowsOf(pd.store, hosts).filter((r) => r.status === "CHECKED");
+    const o = this.p.findingOptions(pd.id);
+    const notes = this.p.gate.last()?.notes;
+    const planned = rows.flatMap((r) =>
+      planFindings(r, this.p.view.scopeOf(pd, r.host) === true, o, notes),
+    );
+    const { created } = await this.p.findings.create(pd.id, planned, {
+      force: true,
+      loginRequests: pd.loginRequests,
+    });
+    this.p.sdk.console.log(
+      `Hirdman Radar: created ${StatusText.count(created, "finding")} for ${StatusText.count(rows.length, "host")}`,
+    );
+    await this.p.view.refreshPending();
+    return created;
+  }
+
+  async triage(hosts: string[], status?: string, note?: string): Promise<void> {
+    const pd = await this.p.here();
+    pd.store.triage(hosts, (t) =>
+      triage(
+        status === undefined ? t.status : parseTriageStatus(status),
+        note ?? t.note,
+      ),
+    );
+  }
+
+  async remove(hosts: string[]): Promise<void> {
+    const pd = await this.p.here();
+    pd.store.remove(hosts);
+  }
+
+  /**
+   * Ticks or unticks Private for the current project. It counts at once; when it cannot be saved the promise rejects
+   * and the page says so, and a tick stays on until the plugin is reloaded.
+   */
+  async setPrivate(on: boolean): Promise<void> {
+    const pd = await this.p.here();
+    try {
+      await this.p.switch.setPrivate(pd.id, on);
+      this.p.privateSaveFailed.delete(pd.id);
+    } catch (e) {
+      this.p.privateSaveFailed.add(pd.id);
+      this.p.log(PRIVATE_SAVE_FAILED, e);
+      throw e;
+    } finally {
+      this.p.view.emitProject();
+      this.p.status.watch();
+    }
+  }
+
+  /** The scope selected at the top of Caido: every row's scope is asked again, and rows that came into scope may get findings. */
+  async setScope(scopeId: string | undefined): Promise<void> {
+    const pd = await this.p.here();
+    pd.scopeId = scopeId;
+    pd.scope.clear();
+    this.p.rows.changed(
+      pd.id,
+      pd.store.all().map((r) => r.host),
+    );
+    this.p.view.emitProject();
+    void pd.scopeFindings?.scopeChanged();
+    try {
+      await this.p.repo.setProjectState(pd.id, { scopeId });
+    } catch (e) {
+      this.p.log(SCOPE_SAVE_FAILED, e);
+      throw e;
+    }
+  }
+
+  async getOptions(): Promise<Options> {
+    await this.started;
+    return this.p.settings.options();
+  }
+
+  async setOptions(o: Partial<Options>): Promise<Options> {
+    await this.started;
+    try {
+      return await this.p.settings.update(o);
+    } finally {
+      this.p.status.watch();
+    }
+  }
+
+  async exportFile(
+    kind: ExportKind,
+    hosts?: string[],
+    domain?: string,
+  ): Promise<{ name: string; text: string }> {
+    const pd = await this.p.here();
+    return exportText(
+      pd.store,
+      kind,
+      hosts,
+      domain,
+      this.p.view.resultsContext(pd),
+    );
+  }
+
+  async importJson(text: string): Promise<ImportResult> {
+    const pd = await this.p.here();
+    return importInto(
+      pd.store,
+      text,
+      this.p.clock.now(),
+      (line) => {
+        this.p.sdk.console.log(line);
+      },
+      (line) => {
+        this.p.sdk.console.error(line);
+      },
+    );
+  }
+
+  async copyText(kind: CopyKind, hosts: string[]): Promise<string> {
+    const pd = await this.p.here();
+    return copyText(
+      rowsOf(pd.store, hosts),
+      kind,
+      this.p.view.resultsContext(pd),
+    );
+  }
+
+  async diagnostics(): Promise<string> {
+    await this.started;
+    const c = this.p.current;
+    const pd = c === undefined ? undefined : await this.p.projects.get(c.id);
+    let orphanProjects = 0;
+    try {
+      orphanProjects = await this.p.repo.orphanProjects(
+        await projectIds(this.p.sdk.graphql),
+      );
+    } catch (e) {
+      this.p.log(ORPHANS_FAILED, e);
+    }
+    return diagnostics({
+      caidoVersion: this.p.sdk.runtime.version,
+      pluginVersion: this.p.version,
+      os: osName(),
+      options: this.p.settings.options(),
+      privateProject: pd !== undefined && this.p.switch.isPrivate(pd.id),
+      rows: pd?.store.all().length ?? 0,
+      jobs: this.p.queue.jobs().filter((j) => j.projectId === pd?.id).length,
+      orphanProjects,
+    });
+  }
+
+  async loginExchange(host: string): Promise<LoginExchange | undefined> {
+    const pd = await this.p.here();
+    const row = pd.store.host(host);
+    if (row?.login === undefined) return undefined;
+    const ex = await this.p.findings.loginExchange(
+      pd.id,
+      row.host,
+      row.login,
+      pd.loginRequests.get(row.host),
+    );
+    if (ex === undefined) return undefined;
+    const request = capped(ex.request.getRaw().toText());
+    return ex.response === undefined
+      ? { page: row.login, request }
+      : {
+          page: row.login,
+          request,
+          response: capped(ex.response.getRaw().toText()),
+        };
+  }
+
+  async hostFacts(host: string): Promise<HostFactsDto | undefined> {
+    const pd = await this.p.here();
+    const r = pd.store.host(host);
+    return r === undefined ? undefined : this.p.view.row(pd.id, r.host);
+  }
+
+  /**
+   * Stops what the plugin started: the timers, the traffic hook, the gathered findings and the jobs, whose server jobs
+   * are deleted. Caido's backend has no unload event, so only tests call it.
+   */
+  close(): void {
+    this.p.close();
+  }
+}
+
+/** Wires the plugin into Caido; init calls it with the real clock. */
+export function startRadar(sdk: BackendSDK, o: StartOptions): RadarService {
+  return new RadarService(sdk, o);
+}

@@ -6,6 +6,7 @@ import type {
   HostFactsDto,
   ImportResult,
   LoginExchange,
+  ScopeCheckDto,
   Snapshot,
 } from "./dto";
 
@@ -19,8 +20,10 @@ export type RadarApi = {
   findSubdomains(d: string, rescan: boolean): Promise<void>;
   showSavedScan(d: string): Promise<void>;
   checkHosts(hosts: string[], again: boolean): Promise<void>;
+  /** The `n` most important hosts not checked yet, of the domain or of every domain, as many as this hour allows. */
   checkTop(n: number, domain?: string): Promise<void>;
-  checkInScope(): Promise<void>;
+  /** Plans "Check in-scope hosts"; nothing is sent until the page passes the hosts to checkHosts. */
+  checkInScope(): Promise<ScopeCheckDto>;
   cancelJob(id: number): Promise<void>;
   retryJob(id: number): Promise<void>;
   removeFinished(): Promise<void>;
@@ -34,10 +37,14 @@ export type RadarApi = {
   getOptions(): Promise<Options>;
   /** Saves the given settings and answers with all of them as kept. */
   setOptions(o: Partial<Options>): Promise<Options>;
-  /** The rows of `hosts`, or of the whole table without them. */
+  /**
+   * The rows of `hosts`, or of the whole table without them. `domain` is the domain the page shows: it names the file,
+   * and the summary is of that domain, or of every domain without it.
+   */
   exportFile(
     kind: ExportKind,
     hosts?: string[],
+    domain?: string,
   ): Promise<{ name: string; text: string }>;
   importJson(text: string): Promise<ImportResult>;
   copyText(kind: CopyKind, hosts: string[]): Promise<string>;

@@ -7,6 +7,7 @@ export type { RadarApi } from "./api";
 export type {
   CopyKind,
   DomainDto,
+  DomainsDelta,
   ExportKind,
   HostFactsDto,
   ImportResult,
@@ -19,6 +20,7 @@ export type {
   ProjectDto,
   RowDto,
   RowsDelta,
+  ScopeCheckDto,
   Snapshot,
 } from "./dto";
 export type { RadarEvents } from "./events";

@@ -1,7 +1,8 @@
-import { registerApi } from "./services/api";
+import { realClock } from "core";
+
+import { startRadar } from "./services/radar-service";
 import type { BackendSDK } from "./types";
 
-export function init(sdk: BackendSDK) {
-  // No method is wired yet: each one rejects with "not wired".
-  registerApi(sdk, {});
+export function init(sdk: BackendSDK): void {
+  startRadar(sdk, { clock: realClock });
 }

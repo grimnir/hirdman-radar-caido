@@ -4,7 +4,7 @@ import type { RequestSendOptions, RequestSendPayload } from "caido:utils";
 import type { RequestSpec } from "./caido-utils";
 
 /** An answer as Caido hands it over; `sent` is the request's headers as Caido reports them. */
-interface Answer {
+export interface Answer {
   status?: number;
   headers?: Record<string, string[]>;
   /** undefined: Caido gives no Body at all. */
@@ -50,10 +50,20 @@ function payload(spec: RequestSpec, a: Answer): RequestSendPayload {
   } as unknown as RequestSendPayload;
 }
 
-/** sdk.requests with a scripted send: answers in order, records every call. An empty script fails the send. */
+/**
+ * sdk.requests with a scripted send: answers in order, records every call. Once the script is empty the server given
+ * to `serve` answers; without one the send fails.
+ */
 export class FakeRequests {
   readonly calls: Call[] = [];
   private readonly script: Step[] = [];
+  private server: ((spec: RequestSpec) => Promise<Answer>) | undefined;
+
+  /** Answers every send the script does not. */
+  serve(server: (spec: RequestSpec) => Promise<Answer>): this {
+    this.server = server;
+    return this;
+  }
 
   answer(a: Answer): this {
     this.script.push((spec) => Promise.resolve(payload(spec, a)));
@@ -104,9 +114,11 @@ export class FakeRequests {
     const s = spec as RequestSpec;
     this.calls.push({ spec: s, options });
     const step = this.script.shift();
-    if (step === undefined) {
+    if (step !== undefined) return step(s);
+    const server = this.server;
+    if (server === undefined) {
       return Promise.reject(new Error("no answer scripted"));
     }
-    return step(s);
+    return server(s).then((a) => payload(s, a));
   }
 }
