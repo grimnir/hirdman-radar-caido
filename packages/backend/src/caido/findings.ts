@@ -1,0 +1,359 @@
+import type {
+  Finding,
+  FindingsSDK,
+  GraphQLSDK,
+  Request,
+  RequestsSDK,
+} from "caido:utils";
+import type { PlannedFinding } from "core";
+
+import type { Log } from "../storage/db";
+import type { FindingRecord, Repo } from "../storage/repo";
+
+import { createRootRecord, findingNodes } from "./graphql";
+import type { CaidoProjects } from "./projects";
+
+/** The reporter of the radar's findings; Caido groups findings by it. */
+const REPORTER = "Hirdman Radar";
+
+/** Other reporters' findings kept per host: more than this is shown as this many. */
+export const MAX_OTHER_PER_HOST = 200;
+
+const COUNT_SKIPPED = "Hirdman Radar: Caido findings count skipped a finding";
+const hostFailed = (host: string): string =>
+  `Hirdman Radar: findings for ${host} could not be created`;
+const findingFailed = (title: string, host: string): string =>
+  `Hirdman Radar: finding "${title}" for ${host} could not be created`;
+const loginUnread = (host: string): string =>
+  `Hirdman Radar: the login page of ${host} could not be read from Caido, so its finding shows another request to the host`;
+
+/** The part of Caido's SDK the findings use. */
+interface FindingsSdk {
+  readonly findings: Pick<FindingsSDK, "get" | "create">;
+  readonly requests: Pick<RequestsSDK, "query" | "get">;
+  readonly graphql: GraphQLSDK;
+}
+
+interface CreateOptions {
+  /** "Create findings for selected hosts": a finding the user deleted in Caido is created again. */
+  readonly force: boolean;
+  /** The stored request of each host's login page, by host, as the traffic noted it. */
+  readonly loginRequests?: ReadonlyMap<string, string>;
+}
+
+/** A finding to place, with its record and, for a login page finding, the request of the page. */
+interface Item {
+  readonly planned: PlannedFinding;
+  readonly rec: FindingRecord | undefined;
+  readonly loginRequestId: string | undefined;
+}
+
+/** A request a finding can show: its id and Caido's object. */
+interface Anchor {
+  readonly id: string;
+  readonly request: Request;
+}
+
+interface Placed {
+  created: number;
+  pending: number;
+}
+
+/** An HTTPQL filter on one host; the host is quoted, its quotes and backslashes escaped. */
+function hostFilter(host: string): string {
+  return `req.host.eq:"${host.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+}
+
+/** The items by host, hosts and items in the order given. */
+function byHost<T>(
+  items: readonly T[],
+  host: (t: T) => string,
+): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const t of items) {
+    const list = out.get(host(t));
+    if (list === undefined) out.set(host(t), [t]);
+    else list.push(t);
+  }
+  return out;
+}
+
+/**
+ * Writes the radar's findings into Caido, only into the project they belong to: Caido's API writes into the current
+ * project, so a finding of another project is kept as pending in created_findings and made when that project is open
+ * again. One call runs at a time, so two calls never make the same finding or two GET / records of one host.
+ *
+ * A finding shows the last stored request to its host, or the host's `GET /` record, made once with createRequest and
+ * never sent; a login page finding shows the stored request of the login page. Caido forgets a dedupe key once its
+ * finding is deleted (spike 5), so a finding the plugin made and the user deleted is marked deleted and made again only
+ * when forced.
+ */
+export class CaidoFindings {
+  // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
+  private tail: Promise<unknown> = Promise.resolve();
+  /** Other reporters' finding ids per host, for the project they were read in. */
+  private others:
+    | { readonly projectId: string; readonly ids: Map<string, Set<string>> }
+    | undefined;
+  private countSkipLogged = false;
+
+  constructor(
+    private readonly sdk: FindingsSdk,
+    private readonly repo: Repo,
+    private readonly projects: Pick<CaidoProjects, "currentId">,
+    private readonly log: Log,
+  ) {}
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(work);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Creates the planned findings in Caido when `projectId` is the current project; otherwise, and from the moment the
+   * current project changes, they are kept as pending. A finding Caido has already is only recorded. Failures are
+   * logged per host or per finding and tried again on the next call.
+   */
+  create(
+    projectId: string,
+    planned: readonly PlannedFinding[],
+    opts: CreateOptions,
+  ): Promise<{ created: number; pending: number }> {
+    if (planned.length === 0) {
+      return Promise.resolve({ created: 0, pending: 0 });
+    }
+    return this.serial(async () => {
+      const done: Placed = { created: 0, pending: 0 };
+      for (const [host, list] of byHost(planned, (p) => p.host)) {
+        const items: Item[] = [];
+        for (const p of list) {
+          const rec = await this.repo.findings.get(projectId, host, p.kind);
+          items.push({
+            planned: p,
+            rec,
+            loginRequestId: p.loginPage
+              ? (opts.loginRequests?.get(host) ?? rec?.requestId)
+              : undefined,
+          });
+        }
+        await this.placeHost(projectId, host, items, opts.force, done);
+      }
+      return done;
+    });
+  }
+
+  /**
+   * Creates the project's pending findings when it is the current project, and returns how many were made. The caller
+   * decides whether they may be made now (Private and the automatic setting): see PendingFindings.
+   */
+  drainPending(projectId: string): Promise<number> {
+    return this.serial(async () => {
+      if ((await this.projects.currentId()) !== projectId) return 0;
+      const items: Item[] = [];
+      for (const rec of await this.repo.findings.pending(projectId)) {
+        // A record whose payload did not read was logged by the repo; it stays as it is.
+        if (rec.payload === undefined) continue;
+        items.push({
+          planned: rec.payload,
+          rec,
+          loginRequestId: rec.payload.loginPage ? rec.requestId : undefined,
+        });
+      }
+      const done: Placed = { created: 0, pending: 0 };
+      for (const [host, list] of byHost(items, (i) => i.planned.host)) {
+        await this.placeHost(projectId, host, list, true, done);
+      }
+      return done.created;
+    });
+  }
+
+  /** One host's findings, in order; the host's anchor is found once. */
+  private async placeHost(
+    projectId: string,
+    host: string,
+    items: readonly Item[],
+    force: boolean,
+    done: Placed,
+  ): Promise<void> {
+    let anchor: Anchor | undefined;
+    const hostAnchor = async (): Promise<Anchor> => {
+      anchor ??= await this.hostAnchor(host, items);
+      return anchor;
+    };
+    try {
+      for (const item of items) {
+        const { planned, rec } = item;
+        // Asked before each finding: the user may switch projects at any time.
+        if ((await this.projects.currentId()) !== projectId) {
+          if (rec?.state === "created" || rec?.state === "deleted") {
+            if (!force) continue;
+          }
+          await this.repo.findings.put({
+            projectId,
+            host,
+            kind: planned.kind,
+            state: "pending",
+            findingId: rec?.findingId,
+            requestId: item.loginRequestId ?? rec?.requestId,
+            payload: planned,
+          });
+          done.pending++;
+          continue;
+        }
+        if (rec?.state === "deleted" && !force) continue;
+        const had = await this.sdk.findings.get(planned.dedupeKey);
+        if (had !== undefined) {
+          if (rec?.state !== "created" || rec.findingId !== had.getId()) {
+            await this.repo.findings.put({
+              projectId,
+              host,
+              kind: planned.kind,
+              state: "created",
+              findingId: had.getId(),
+              requestId: rec?.requestId ?? had.getRequestId(),
+            });
+          }
+          continue;
+        }
+        if (rec?.state === "created") {
+          // The user deleted it in Caido.
+          await this.repo.findings.put({ ...rec, state: "deleted" });
+          if (!force) continue;
+        }
+        const shown =
+          (await this.loginAnchor(host, item.loginRequestId)) ??
+          (await hostAnchor());
+        let made: Finding;
+        try {
+          made = await this.sdk.findings.create({
+            title: planned.title,
+            description: planned.description,
+            reporter: REPORTER,
+            dedupeKey: planned.dedupeKey,
+            request: shown.request,
+          });
+        } catch (e) {
+          this.log(findingFailed(planned.title, host), e);
+          continue;
+        }
+        await this.repo.findings.put({
+          projectId,
+          host,
+          kind: planned.kind,
+          state: "created",
+          findingId: made.getId(),
+          requestId: shown.id,
+        });
+        done.created++;
+      }
+    } catch (e) {
+      this.log(hostFailed(host), e);
+    }
+  }
+
+  /** The stored request of the host's login page; undefined when there is none, or it is gone or unreadable. */
+  private async loginAnchor(
+    host: string,
+    id: string | undefined,
+  ): Promise<Anchor | undefined> {
+    if (id === undefined) return undefined;
+    try {
+      const found = await this.sdk.requests.get(id);
+      return found === undefined ? undefined : { id, request: found.request };
+    } catch (e) {
+      this.log(loginUnread(host), e);
+      return undefined;
+    }
+  }
+
+  /**
+   * The last stored request to the host; else a request a finding of the host showed before, which is how the GET /
+   * record is reused; else a new GET / record.
+   */
+  private async hostAnchor(
+    host: string,
+    items: readonly Item[],
+  ): Promise<Anchor> {
+    const page = await this.sdk.requests
+      .query()
+      .filter(hostFilter(host))
+      .descending("req", "created_at")
+      .first(1)
+      .execute();
+    const last = page.items[0]?.request;
+    if (last !== undefined) return { id: last.getId(), request: last };
+    const saved = new Set(
+      items.flatMap((i) =>
+        i.rec?.requestId === undefined ? [] : [i.rec.requestId],
+      ),
+    );
+    for (const id of saved) {
+      const found = await this.sdk.requests.get(id);
+      if (found !== undefined) return { id, request: found.request };
+    }
+    const id = await createRootRecord(this.sdk.graphql, host);
+    const made = await this.sdk.requests.get(id);
+    if (made === undefined) {
+      throw new Error(`the GET / record of ${host} could not be read`);
+    }
+    return { id, request: made.request };
+  }
+
+  /**
+   * How many findings of other reporters Caido holds for each of the hosts in the current project, read anew; none
+   * without a current project. Hidden findings are not counted. The counts are kept for findingCreated.
+   */
+  async otherReporterCounts(
+    hosts: readonly string[],
+  ): Promise<Map<string, number>> {
+    const projectId = await this.projects.currentId();
+    if (projectId === undefined) return new Map();
+    const ids = new Map<string, Set<string>>(
+      hosts.map((h) => [h.toLowerCase(), new Set<string>()]),
+    );
+    for (const node of await findingNodes(this.sdk.graphql)) {
+      if (node.reporter === REPORTER || node.hidden) continue;
+      const set = ids.get(node.host.toLowerCase());
+      if (set !== undefined && set.size < MAX_OTHER_PER_HOST) set.add(node.id);
+    }
+    const kept =
+      this.others?.projectId === projectId ? this.others.ids : new Map();
+    for (const [host, set] of ids) kept.set(host, set);
+    this.others = { projectId, ids: kept };
+    return new Map([...ids].map(([host, set]) => [host, set.size]));
+  }
+
+  /**
+   * Caido's onFindingCreated: a finding of another reporter on a host already counted in the current project adds to
+   * its count. Returns the host's new count, or undefined when nothing changed. Never throws; the first finding that
+   * cannot be read is logged.
+   */
+  async findingCreated(
+    f: Finding,
+  ): Promise<{ host: string; count: number } | undefined> {
+    try {
+      if (f.getReporter() === REPORTER || this.others === undefined) {
+        return undefined;
+      }
+      const { projectId, ids } = this.others;
+      if ((await this.projects.currentId()) !== projectId) return undefined;
+      const found = await this.sdk.requests.get(f.getRequestId());
+      if (found === undefined) return undefined;
+      const host = found.request.getHost().toLowerCase();
+      const set = ids.get(host);
+      const id = f.getId();
+      if (set === undefined || set.has(id) || set.size >= MAX_OTHER_PER_HOST) {
+        return undefined;
+      }
+      set.add(id);
+      return { host, count: set.size };
+    } catch (e) {
+      if (!this.countSkipLogged) {
+        this.countSkipLogged = true;
+        this.log(COUNT_SKIPPED, e);
+      }
+      return undefined;
+    }
+  }
+}
