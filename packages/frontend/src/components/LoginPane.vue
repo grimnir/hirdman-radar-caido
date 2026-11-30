@@ -61,7 +61,8 @@ const display = (found: LoginExchange | undefined): void => {
 const look = async (host: string, k: string, mine: number): Promise<void> => {
   let found: LoginExchange | undefined;
   try {
-    found = await radar.sdk.backend.loginExchange(host);
+    // An undefined answer arrives from the backend as null.
+    found = (await radar.sdk.backend.loginExchange(host)) ?? undefined;
   } catch {
     if (mine === generation) {
       // The key stays, so a refresh of the table does not ask again; Look again does.

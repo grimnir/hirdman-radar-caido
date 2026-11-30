@@ -696,6 +696,72 @@ describe("backend wiring", () => {
     expect(w.fake.scopeAsked.get("a.example.com")).toBe(2);
   });
 
+  it("a null scope id from the RPC means no scope", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    await w.fake.call("setScope", "s1");
+    expect((await w.fake.call("snapshot")).project.scopeId).toBe("s1");
+    // Caido carries an undefined argument as null.
+    await w.fake.call("setScope", null as never);
+    await advance(w.fake, 250);
+    const snap = await w.fake.call("snapshot");
+    expect("scopeId" in snap.project).toBe(false);
+    expect(snap.rows[0]!.marks.inScope).toBeUndefined();
+    expect((await w.repo.projectState(A)).scopeId).toBeUndefined();
+    expect(
+      w.fake.sentEvents<ProjectDto>("radar:project").at(-1),
+    ).not.toHaveProperty("scopeId");
+    expect(w.fake.scopeIdsSeen.every((id) => id !== null)).toBe(true);
+    expect(w.fake.scopeIdsSeen.at(-1)).toBe("s1");
+  });
+
+  it("null optional arguments from the RPC are the same as missing ones", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(
+        A,
+        [checked("a.example.com"), checked("b.example.com")],
+        [],
+      );
+    });
+    const w = await started({ db });
+    // exportFile: null hosts and domain are the whole table with no domain.
+    const all = await w.fake.call(
+      "exportFile",
+      "csv",
+      null as never,
+      null as never,
+    );
+    expect(all.name).toBe("hirdman-radar-results.csv");
+    expect(all.text).toContain("a.example.com");
+    expect(all.text).toContain("b.example.com");
+    const summary = await w.fake.call(
+      "exportFile",
+      "summary",
+      [],
+      null as never,
+    );
+    expect(summary.name).toBe("hirdman-radar-results.md");
+    // triage: null status keeps the status, null note keeps the note.
+    await w.fake.call("triage", ["a.example.com"], "IN_PROGRESS", "Call.");
+    await w.fake.call(
+      "triage",
+      ["a.example.com"],
+      null as never,
+      null as never,
+    );
+    const row = (await w.fake.call("snapshot")).rows.find(
+      (r) => r.result.host === "a.example.com",
+    )!.result;
+    expect(row.triage).toEqual({ status: "IN_PROGRESS", note: "Call." });
+    // checkTop: a null domain is every domain (nothing to queue here without a server, but it must not throw on null).
+    await expect(
+      w.fake.call("checkTop", 1, null as never),
+    ).resolves.not.toThrow();
+  });
+
   it("a project whose saved results cannot be loaded says so and loads when it is opened again", async () => {
     const db = await database(async (repo) => {
       await repo.saveRows(A, [checked("a.example.com")], []);

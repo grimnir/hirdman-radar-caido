@@ -61,7 +61,8 @@ export async function sendLoginToReplay(
   notes.cut = wanted.length - chosen.length;
   const pages: { host: string; raw: string; builtPath?: string }[] = [];
   for (const host of chosen) {
-    const exchange = await sdk.backend.loginExchange(host);
+    // An undefined answer arrives from the backend as null.
+    const exchange = (await sdk.backend.loginExchange(host)) ?? undefined;
     let page: { raw: string; builtPath?: string } | undefined;
     if (exchange !== undefined) {
       page = { raw: exchange.request };

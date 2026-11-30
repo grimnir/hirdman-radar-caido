@@ -226,6 +226,13 @@ describe("LoginPane", () => {
     expect(plain.fake.argsOf("loginExchange")).toEqual([]);
   });
 
+  it("a loginExchange answer that arrives as null (undefined over the RPC) is no exchange", async () => {
+    const { w } = login(withLogin("a.example.com"), () => null as never);
+    await flush(1000);
+    expect(w.find("[data-login-request]").exists()).toBe(false);
+    expect(message(w)).toContain("Caido holds no stored request");
+  });
+
   it("theLookupWaitsForTheDebounceAndShowsTheRequestAndTheResponse", async () => {
     const { w, fake } = login(withLogin("a.example.com"));
     expect(message(w)).toBe(

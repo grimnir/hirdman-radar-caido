@@ -232,7 +232,7 @@ describe("the context menus, RadarMenuTest", () => {
     await run(
       s,
       COMMAND_IDS.find,
-      rowCtx("vpn.a.example.co.uk", "x.other.org"),
+      rowCtx("vpn.a.example.co.uk", "x.example.org"),
     );
     expect(s.fake.argsOf("findAndCheck")).toEqual([["example.co.uk", false]]);
     expect(s.radar.state.domain).toBe("example.co.uk");
@@ -599,6 +599,28 @@ describe("the request view mode, RadarEditorTest", () => {
     expect(w.text()).toBe("");
     expect(w.find("button").exists()).toBe(false);
     expect(s.fake.argsOf("hostFacts")).toEqual([["other.example.org"]]);
+  });
+
+  it("a hostFacts answer that arrives as null (undefined over the RPC) shows nothing", async () => {
+    const s = await setup([row("a.example.com")]);
+    s.fake.handlers.hostFacts = () => null as never;
+    const w = await show(s, "a.example.com");
+    expect(w.text()).toBe("");
+    expect(w.find("[data-lines]").exists()).toBe(false);
+  });
+
+  it("the tab empties when the row is removed while it is open", async () => {
+    const s = await setup([row("a.example.com")]);
+    const w = await show(s, "a.example.com");
+    expect(w.text()).toContain("a.example.com");
+    s.fake.handlers.hostFacts = () => null as never;
+    s.fake.emit("radar:rows", {
+      projectId: s.radar.state.project.projectId ?? "",
+      rows: [],
+      removed: ["a.example.com"],
+    });
+    await settle();
+    expect(w.text()).toBe("");
   });
 
   it("shows the row of the host from hostFacts, as text", async () => {

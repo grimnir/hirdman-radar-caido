@@ -42,7 +42,8 @@ async function load(): Promise<void> {
   let row: RowDto | undefined;
   if (h !== undefined) {
     try {
-      row = await radar.sdk.backend.hostFacts(h);
+      // An undefined answer arrives from the backend as null.
+      row = (await radar.sdk.backend.hostFacts(h)) ?? undefined;
     } catch {
       row = undefined;
     }

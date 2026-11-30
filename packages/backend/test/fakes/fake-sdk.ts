@@ -143,6 +143,8 @@ export class FakeSdk {
   readonly scopes = new Map<string, Set<string>>();
   /** How many scope questions were asked, by host. */
   readonly scopeAsked = new Map<string, number>();
+  /** Every scope id inScope was asked with, as given. */
+  readonly scopeIdsSeen: unknown[] = [];
   /** The next this many scope questions throw, as Caido may while it is busy. */
   scopeFails = 0;
   /** sdk.projects.getCurrent() rejects while this is set. */
@@ -297,6 +299,7 @@ export class FakeSdk {
           throw new Error("Caido is busy");
         }
         const id = scopes?.[0];
+        this.scopeIdsSeen.push(id);
         return id !== undefined && (this.scopes.get(id)?.has(host) ?? false);
       },
     },

@@ -74,6 +74,14 @@ interface StartOptions {
  * and what the page is sent (PageView). Registered with Caido's RPC before anything is loaded: each call waits for the
  * start.
  */
+/**
+ * An optional text argument as the page meant it. Caido carries the arguments as JSON, where an undefined one arrives
+ * as null: anything that is not a string means "not given".
+ */
+function optionalText(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
 export class RadarService implements RadarApi {
   /** Resolves once the database, the settings and the current project are loaded; never rejects. */
   readonly started: Promise<void>;
@@ -141,7 +149,8 @@ export class RadarService implements RadarApi {
   }
 
   /** Port of Java RadarTab's "Check the most important": as many as this hour allows, asked afresh. */
-  async checkTop(n: number, domain?: string): Promise<void> {
+  async checkTop(n: number, domainArg?: string): Promise<void> {
+    const domain = optionalText(domainArg);
     const pd = await this.p.sending();
     const rows =
       domain === undefined
@@ -263,7 +272,13 @@ export class RadarService implements RadarApi {
     return created;
   }
 
-  async triage(hosts: string[], status?: string, note?: string): Promise<void> {
+  async triage(
+    hosts: string[],
+    statusArg?: string,
+    noteArg?: string,
+  ): Promise<void> {
+    const status = optionalText(statusArg);
+    const note = optionalText(noteArg);
     const pd = await this.p.here();
     pd.store.triage(hosts, (t) =>
       triage(
@@ -298,7 +313,8 @@ export class RadarService implements RadarApi {
   }
 
   /** The scope selected at the top of Caido: every row's scope is asked again, and rows that came into scope may get findings. */
-  async setScope(scopeId: string | undefined): Promise<void> {
+  async setScope(scopeIdArg: string | undefined): Promise<void> {
+    const scopeId = optionalText(scopeIdArg);
     const pd = await this.p.here();
     pd.scopeId = scopeId;
     pd.scope.clear();
@@ -332,15 +348,15 @@ export class RadarService implements RadarApi {
 
   async exportFile(
     kind: ExportKind,
-    hosts?: string[],
-    domain?: string,
+    hostsArg?: string[],
+    domainArg?: string,
   ): Promise<{ name: string; text: string }> {
     const pd = await this.p.here();
     return exportText(
       pd.store,
       kind,
-      hosts,
-      domain,
+      Array.isArray(hostsArg) ? hostsArg : undefined,
+      optionalText(domainArg),
       this.p.view.resultsContext(pd),
     );
   }

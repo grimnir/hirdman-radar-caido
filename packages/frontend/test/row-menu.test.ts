@@ -830,6 +830,14 @@ describe("Replay", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("a loginExchange answer that arrives as null falls back to the row's login path", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.loginExchange = () => null as never;
+    fake.handlers.hostFacts = (h) => rowOf(h, { login: LOGIN });
+    expect(await sendLoginToReplay(fake.sdk, ["a.example.com"])).toBe(1);
+    expect(fake.replay.sessions).toHaveLength(1);
+  });
+
   it("puts the stored request into the session, with the connection of its Host header", async () => {
     const fake = new FakeSdk();
     fake.handlers.loginExchange = (h) => ({
