@@ -15,6 +15,13 @@ export class ProjectSwitch {
   private readonly known = new Map<string, boolean>();
   /** Bumped by every set, so a load that read before it never puts back an older value. */
   private readonly sets = new Map<string, number>();
+  /** What the listeners last heard of each project, or what its load read. */
+  private readonly heard = new Map<string, boolean>();
+  /**
+   * Projects ticked Private whose save failed: they stay Private in memory, whatever a load reads, until a save of the
+   * switch works.
+   */
+  private readonly unsavedPrivate = new Set<string>();
   private readonly listeners: ((projectId: string, value: boolean) => void)[] =
     [];
 
@@ -22,16 +29,20 @@ export class ProjectSwitch {
 
   /**
    * Reads the project's switch from the database and keeps it; call it before the project's first request. A set made
-   * while it reads wins, and the value in memory is returned.
+   * while it reads wins, as does a Private tick that could not be saved; then the value in memory is returned.
    */
   async load(projectId: string): Promise<boolean> {
     const before = this.sets.get(projectId) ?? 0;
     const value = (await this.repo.projectState(projectId)).private;
-    if ((this.sets.get(projectId) ?? 0) === before) {
-      this.known.set(projectId, value);
-      return value;
+    if (
+      (this.sets.get(projectId) ?? 0) !== before ||
+      this.unsavedPrivate.has(projectId)
+    ) {
+      return this.isPrivate(projectId);
     }
-    return this.isPrivate(projectId);
+    this.known.set(projectId, value);
+    this.heard.set(projectId, value);
+    return value;
   }
 
   isPrivate(projectId: string): boolean {
@@ -40,16 +51,33 @@ export class ProjectSwitch {
 
   /**
    * Sets the switch. It takes effect at once, before it is saved, so ticking Private stops requests even when the save
-   * fails; the promise rejects with the save's error. Listeners hear a change of the saved switch once it is saved, in
-   * the order the sets were made, so a project not loaded yet is compared with what it had saved.
+   * fails. Listeners hear a change once the save has settled, in the order the sets were made: compared with what they
+   * heard last, or for a project not loaded yet with what it had saved. When the save fails they still hear the change
+   * in memory, a tick stays Private until a save works, and the promise rejects with the save's error.
    */
   async setPrivate(projectId: string, value: boolean): Promise<void> {
     this.sets.set(projectId, (this.sets.get(projectId) ?? 0) + 1);
     this.known.set(projectId, value);
-    const before = await this.repo.setProjectState(projectId, {
-      private: value,
-    });
-    if (before.private === value) return;
+    let failed = false;
+    let failure: unknown;
+    let saved: boolean | undefined;
+    try {
+      saved = (await this.repo.setProjectState(projectId, { private: value }))
+        .private;
+      this.unsavedPrivate.delete(projectId);
+    } catch (e) {
+      failed = true;
+      failure = e;
+      if (value) this.unsavedPrivate.add(projectId);
+      else this.unsavedPrivate.delete(projectId);
+    }
+    const last = this.heard.get(projectId) ?? saved;
+    this.heard.set(projectId, value);
+    if (last !== value) this.announce(projectId, value);
+    if (failed) throw failure;
+  }
+
+  private announce(projectId: string, value: boolean): void {
     for (const l of [...this.listeners]) {
       try {
         l(projectId, value);

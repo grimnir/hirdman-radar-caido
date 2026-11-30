@@ -93,6 +93,16 @@ const ODD_SAVED_SCAN = "Hirdman Radar: a saved scan could not be read";
 const LISTENER_FAILED = "Hirdman Radar: a listener of the results failed";
 const LOAD_FAILED = "Hirdman Radar: saved results could not be loaded";
 
+/** saveRows wrote what it could; `hosts` were held back, as the project's load failed and they were saved before. */
+export class HeldBack extends Error {
+  constructor(readonly hosts: readonly string[]) {
+    super(
+      `the saved results of ${hosts.length} hosts could not be loaded, so they are not overwritten`,
+    );
+    this.name = "HeldBack";
+  }
+}
+
 /** What a failed load leaves untouched: the hosts and domains saved then, or everything of the project. */
 type Hold =
   | {
@@ -333,13 +343,17 @@ export class Repo {
    * saves that host or domain again. Writes nothing.
    *
    * When the database fails, the load is logged and gives an empty store with `loadFailed`, so the plugin is not left
-   * waiting; from then on, for as long as this Repo lives, nothing the project held is overwritten (see saveRows).
+   * waiting; from then on nothing the project held is overwritten (see saveRows), until a later load of the project
+   * works. The caller must then use the store that load returned and drop the empty one.
    */
   async loadProject(
     projectId: string,
   ): Promise<{ store: ResultStore; loadFailed: boolean }> {
     try {
-      return { store: await this.readProject(projectId), loadFailed: false };
+      const store = await this.readProject(projectId);
+      // A load that works ends the hold of an earlier failed one: the caller now uses this store, not the empty one.
+      this.held.delete(projectId);
+      return { store, loadFailed: false };
     } catch (e) {
       this.log(LOAD_FAILED, e);
       // Held at once: nothing of the project is written while its saved keys are listed.
@@ -439,7 +453,7 @@ export class Repo {
    *
    * A domain left without hosts loses its card, history and saved scan in the same transaction, as Burp dropped the
    * domain's block. After a failed load of the project, a host or domain that was saved then is never written; the rest
-   * is, and the call then rejects, naming what was held back.
+   * is, and the call then rejects with HeldBack, which names the hosts held back.
    */
   async saveRows(
     projectId: string,
@@ -486,9 +500,10 @@ export class Repo {
     }
     await this.serial(() => runInTransaction(this.db, statements));
     if (refused > 0) {
-      throw new Error(
-        `the saved results of ${refused} hosts could not be loaded, so they are not overwritten`,
-      );
+      throw new HeldBack([
+        ...rows.filter((r) => !free(r.host)).map((r) => r.host),
+        ...removed.filter((h) => !free(h)),
+      ]);
     }
   }
 

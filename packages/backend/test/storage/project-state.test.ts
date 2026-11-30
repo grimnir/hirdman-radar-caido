@@ -80,6 +80,67 @@ describe("project state", () => {
     expect(states.isPrivate(P1), "the switch stays as ticked").toBe(true);
   });
 
+  it("a tick whose save fails is still heard, as the switch in memory changed", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    await states.load(P1);
+    const heard: [string, boolean][] = [];
+    states.addListener((projectId, v) => heard.push([projectId, v]));
+    s.db.failWhen = () => new Error("disk full");
+    await expect(states.setPrivate(P1, true)).rejects.toThrow("disk full");
+    expect(heard).toEqual([[P1, true]]);
+    expect(states.isPrivate(P1)).toBe(true);
+    s.db.failWhen = undefined;
+    // Saved now: the listeners already heard it.
+    await states.setPrivate(P1, true);
+    expect(heard).toEqual([[P1, true]]);
+    expect((await s.repo.projectState(P1)).private).toBe(true);
+  });
+
+  it("a tick whose save failed stays Private across loads until a save works", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    await states.load(P1);
+    s.db.failWhen = () => new Error("disk full");
+    await expect(states.setPrivate(P1, true)).rejects.toThrow("disk full");
+    s.db.failWhen = undefined;
+    // The user switches to another project and back: the stored switch is still off.
+    await states.load(P2);
+    expect(await states.load(P1)).toBe(true);
+    expect(states.isPrivate(P1)).toBe(true);
+    expect((await s.repo.projectState(P1)).private).toBe(false);
+    // Unticking and saving it works: the load reads the database again.
+    await states.setPrivate(P1, false);
+    expect(await states.load(P1)).toBe(false);
+  });
+
+  it("a later save of the failed tick clears what was pending", async () => {
+    const s = await setup();
+    const states = new ProjectSwitch(s.repo);
+    await states.load(P1);
+    s.db.failWhen = () => new Error("disk full");
+    await expect(states.setPrivate(P1, true)).rejects.toThrow("disk full");
+    s.db.failWhen = undefined;
+    await states.setPrivate(P1, true);
+    // Changed in the database since (by a later version, say): a load now follows the database.
+    await s.repo.setProjectState(P1, { private: false });
+    expect(await states.load(P1)).toBe(false);
+  });
+
+  it("an untick whose save fails is heard and the next load follows the database", async () => {
+    const s = await setup();
+    await s.repo.setProjectState(P1, { private: true });
+    const states = new ProjectSwitch(s.repo);
+    await states.load(P1);
+    const heard: boolean[] = [];
+    states.addListener((_, v) => heard.push(v));
+    s.db.failWhen = () => new Error("disk full");
+    await expect(states.setPrivate(P1, false)).rejects.toThrow("disk full");
+    expect(heard).toEqual([false]);
+    s.db.failWhen = undefined;
+    expect(await states.load(P1), "the saved switch is still on").toBe(true);
+  });
+
   it("a listener that throws does not stop the others and goes to the log", async () => {
     const s = await setup();
     const states = new ProjectSwitch(s.repo);

@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import { TestClock } from "../../../core/test/fakes/test-clock";
 import { type FindingRecord, Repo } from "../../src/storage/repo";
-import { SaveScheduler } from "../../src/storage/save-scheduler";
+import { RETRY_MS, SaveScheduler } from "../../src/storage/save-scheduler";
 import { migrate } from "../../src/storage/schema";
 import { NodeDb, NodePool } from "../fakes/node-db";
 
@@ -825,6 +825,76 @@ describe("repo", () => {
     const { store } = await reopen(s).loadProject(P1);
     expect(store.card("example.com")).toEqual(CARD);
     expect(store.card("new.net")).toEqual(other);
+  });
+
+  it("a later load that works releases the hold, and the project saves normally again", async () => {
+    // Caido: the database is locked at start-up, and a switch back to the project loads it fine.
+    const s = await setup();
+    const before = new ResultStore();
+    apply(before, "example.com", plainCheck("a.example.com"));
+    await s.repo.saveRows(P1, before.all(), []);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("database is locked")
+        : undefined;
+    const repo = reopen(s);
+    expect((await repo.loadProject(P1)).loadFailed).toBe(true);
+    const good = await repo.loadProject(P1);
+    expect(good.loadFailed).toBe(false);
+    const live = good.store;
+    expect(live.host("a.example.com")).toBeDefined();
+    live.triage(["a.example.com"], () => triage("DONE", "Checked by hand."));
+    await repo.saveRows(P1, [live.host("a.example.com")!], []);
+    const other = domainCard({ emails: 1 });
+    await repo.saveDomain(P1, "example.com", other);
+    const again = (await reopen(s).loadProject(P1)).store;
+    expect(again.host("a.example.com")?.triage).toEqual(
+      triage("DONE", "Checked by hand."),
+    );
+    expect(again.card("example.com")).toEqual(other);
+  });
+
+  it("a held project writes a new host once, however often it is flushed", async () => {
+    const s = await setup();
+    const saved = new ResultStore();
+    await s.repo.saveRows(
+      P1,
+      [apply(saved, "example.com", plainCheck("a.example.com"))],
+      [],
+    );
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("Caido broke")
+        : undefined;
+    const repo = reopen(s);
+    const { store } = await repo.loadProject(P1);
+    const saves = new SaveScheduler(repo, s.clock);
+    saves.rowsChanged(
+      P1,
+      [
+        apply(store, "example.com", plainCheck("a.example.com", 9)),
+        apply(store, "new.net", plainCheck("a.new.net")),
+      ],
+      [],
+    );
+    const scripts = s.db.written.length;
+    await saves.flush();
+    await saves.flush();
+    await saves.flush();
+    await s.clock.advance(RETRY_MS);
+    const writes = s.db.written
+      .slice(scripts)
+      .filter((sql) => sql.includes("a.new.net"));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toContain("'a.example.com'");
+    expect(saves.savingFails(P1)).toBe(true);
+    expect(s.logs).toEqual([
+      "Hirdman Radar: saved results could not be loaded",
+      "Hirdman Radar: results could not be saved",
+    ]);
   });
 
   it("a load that works returns loadFailed false", async () => {

@@ -1,7 +1,7 @@
 import type { Clock, HostResult } from "core";
 
 import type { Log } from "./db";
-import type { Repo } from "./repo";
+import { HeldBack, type Repo } from "./repo";
 
 // not ported: ProjectStore's job throttle (a domain written at most every 5 minutes or 200 rows while a job runs) and
 // its urgent triage path. Burp rewrote a whole domain into the project file on each save; here a save upserts only the
@@ -147,6 +147,9 @@ export class SaveScheduler {
       () => p.failure.worked(),
       (e: unknown) => {
         p.failure.failed(e);
+        // The rest of the batch is written, and the held hosts cannot be written until a load of the project works,
+        // which gives the caller a new store: they are dropped, not tried again.
+        if (e instanceof HeldBack) return;
         // Changes made while the write ran are newer than the batch: they stay, the rest of the batch goes back.
         const merged: Pending = new Map(batch);
         for (const [host, row] of p.pending) merged.set(host, row);
