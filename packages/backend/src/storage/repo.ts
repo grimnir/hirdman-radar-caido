@@ -63,6 +63,11 @@ export interface FindingRecord {
   readonly requestId?: string | undefined;
   /** What to create; kept while the finding is pending, so it can be made after a reload. */
   readonly payload?: PlannedFinding | undefined;
+  /**
+   * A pending finding planned while its project was not open and the host's scope was not known: it is made only if
+   * the host is in scope once the project is open. Kept in payload_json.
+   */
+  readonly ifInScope?: boolean | undefined;
 }
 
 interface FindingStore {
@@ -73,6 +78,8 @@ interface FindingStore {
   ): Promise<FindingRecord | undefined>;
   /** Saves the record whole, replacing the one of the same project, host and kind. */
   put(rec: FindingRecord): Promise<void>;
+  /** Deletes the record of the project, host and kind if it is pending. */
+  dropPending(projectId: string, host: string, kind: string): Promise<void>;
   /** The pending records of the project, in the order they were first saved. */
   pending(projectId: string): Promise<FindingRecord[]>;
   /** Every request id the project's records of the host hold, in the order the records were first saved. */
@@ -234,8 +241,15 @@ function plannedOf(json: string): PlannedFinding | undefined {
   };
 }
 
-function plannedJson(p: PlannedFinding): string {
+/** Whether a saved payload says its finding waits for the host's scope. */
+function ifInScopeOf(json: string): boolean {
+  const o = parse(json);
+  return isRecord(o) && o["ifInScope"] === true;
+}
+
+function plannedJson(p: PlannedFinding, ifInScope: boolean): string {
   return JSON.stringify({
+    ...(ifInScope ? { ifInScope: true } : {}),
     host: p.host,
     kind: p.kind,
     dedupeKey: p.dedupeKey,
@@ -354,6 +368,8 @@ export class Repo {
     this.findings = {
       get: (projectId, host, kind) => this.finding(projectId, host, kind),
       put: (rec) => this.putFinding(rec),
+      dropPending: (projectId, host, kind) =>
+        this.dropPendingFinding(projectId, host, kind),
       pending: (projectId) => this.pendingFindings(projectId),
       requestIds: (projectId, host) => this.findingRequestIds(projectId, host),
       pendingCounts: () => this.pendingCounts(),
@@ -771,6 +787,9 @@ export class Repo {
       ...(findingId === undefined ? {} : { findingId }),
       ...(requestId === undefined ? {} : { requestId }),
       ...(payload === undefined ? {} : { payload }),
+      ...(payloadText !== undefined && ifInScopeOf(payloadText)
+        ? { ifInScope: true }
+        : {}),
     };
   }
 
@@ -802,7 +821,24 @@ export class Repo {
         rec.state,
         rec.findingId ?? null,
         rec.requestId ?? null,
-        rec.payload === undefined ? null : plannedJson(rec.payload),
+        rec.payload === undefined
+          ? null
+          : plannedJson(rec.payload, rec.ifInScope === true),
+      ),
+    );
+  }
+
+  private dropPendingFinding(
+    projectId: string,
+    host: string,
+    kind: string,
+  ): Promise<void> {
+    return this.serial(() =>
+      this.run(
+        "DELETE FROM created_findings WHERE project_id = ? AND host = ? AND kind = ? AND state = 'pending'",
+        projectId,
+        host,
+        kind,
       ),
     );
   }

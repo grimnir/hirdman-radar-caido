@@ -67,6 +67,8 @@ class RadarServer {
     json({ events: [], next: 0, done: true });
   /** Overrides any route; undefined lets the routes answer. */
   override: Handler | undefined;
+  /** Requests it says yes to never get an answer, as a server that hangs. */
+  hold: (s: Sent) => boolean = () => false;
 
   /** "METHOD /path?query" of every request, in order. */
   log(): string[] {
@@ -75,6 +77,7 @@ class RadarServer {
 
   async answer(s: Sent): Promise<Answer> {
     this.sent.push(s);
+    if (this.hold(s)) return new Promise<Answer>(() => undefined);
     if (this.override !== undefined) return this.override(s);
     const path = s.path.split("?", 1)[0] ?? "";
     if (s.method === "GET" && path === "/api/v1/meta") return json(META);
@@ -140,6 +143,8 @@ export class FakeSdk {
   readonly scopes = new Map<string, Set<string>>();
   /** How many scope questions were asked, by host. */
   readonly scopeAsked = new Map<string, number>();
+  /** The next this many scope questions throw, as Caido may while it is busy. */
+  scopeFails = 0;
   private readonly responseHandlers: ResponseHandler[] = [];
   private readonly projectHandlers: ProjectHandler[] = [];
   private readonly findingHandlers: FindingHandler[] = [];
@@ -248,6 +253,10 @@ export class FakeSdk {
       inScope: (req: Request | CaidoRequestSpec, scopes?: string[]) => {
         const host = hostOf(req);
         this.scopeAsked.set(host, (this.scopeAsked.get(host) ?? 0) + 1);
+        if (this.scopeFails > 0) {
+          this.scopeFails--;
+          throw new Error("Caido is busy");
+        }
         const id = scopes?.[0];
         return id !== undefined && (this.scopes.get(id)?.has(host) ?? false);
       },

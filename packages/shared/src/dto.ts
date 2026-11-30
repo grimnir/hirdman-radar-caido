@@ -82,6 +82,8 @@ export interface ProjectDto {
   readonly savingFails: boolean;
   /** The last change of the Private switch could not be saved; after a reload of the plugin the saved value counts. */
   readonly privateSaveFailed: boolean;
+  /** The saved Private switch could not be read: the project counts as Private until a read works (tried on each open). */
+  readonly switchLoadFailed: boolean;
 }
 
 /**
@@ -93,7 +95,10 @@ export interface ScopeCheckDto {
   readonly hosts: readonly string[];
   readonly recent: number;
   readonly internal: number;
+  /** The server's hourly allowance of hosts for this address, when it gave one. */
   readonly hostsLeft?: number;
+  /** What the caps of one check left out, for scopeLeftOutText; missing when nothing was. */
+  readonly leftOut?: readonly ("hosts" | "requests")[];
 }
 
 /** Findings that wait until their project is the current one again. */
@@ -118,6 +123,8 @@ export interface Snapshot {
   readonly options: Options;
   readonly pending: PendingDto;
   readonly pluginVersion: string;
+  /** The saved settings could not be read at start: the plugin runs on the defaults. */
+  readonly settingsLoadFailed: boolean;
 }
 
 /** The files of the Export menu: JSON, CSV, JSON Lines, the three target lists and the Markdown summary. */

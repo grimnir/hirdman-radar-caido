@@ -150,6 +150,8 @@ function over(s: Setup, caido: FakeFindingsSdk, repo: Repo): CaidoFindings {
 
 const AUTO = { force: false };
 const FORCE = { force: true };
+/** A drain's scope test that says every host is in scope. */
+const inAnyScope = (): boolean => true;
 
 function count(calls: readonly string[], prefix: string): number {
   return calls.filter((c) => c.startsWith(prefix)).length;
@@ -195,10 +197,10 @@ describe("CaidoFindings", () => {
   it("pending findings are created when their project becomes current", async () => {
     const w = await world(P2);
     await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER, WORK)), AUTO);
-    expect(await w.findings.drainPending(P1)).toBe(0);
+    expect(await w.findings.drainPending(P1, inAnyScope)).toBe(0);
     expect(w.caido.calls).toEqual([]);
     w.caido.current = P1;
-    expect(await w.findings.drainPending(P1)).toBe(2);
+    expect(await w.findings.drainPending(P1, inAnyScope)).toBe(2);
     expect(w.caido.titles()).toEqual([P + STEALER, P + WORK]);
     expect(await w.s.repo.findings.pending(P1)).toEqual([]);
     const rec = await w.s.repo.findings.get(P1, VPN, "stealer_logs");
@@ -213,8 +215,44 @@ describe("CaidoFindings", () => {
       AUTO,
     );
     caido2.current = P1;
-    expect(await over(s2, caido2, reopen(s2)).drainPending(P1)).toBe(1);
+    expect(
+      await over(s2, caido2, reopen(s2)).drainPending(P1, inAnyScope),
+    ).toBe(1);
     expect(caido2.titles()).toEqual([P + STEALER]);
+  });
+
+  it("findings planned while their host's scope was not known wait, after a reload too, and are made only in scope", async () => {
+    const w = await world(P2);
+    const OTHER = "mail.example.com";
+    const planned = [
+      ...plan(row(VPN, "CHECKED", STEALER)),
+      ...plan(row(OTHER, "CHECKED", STEALER)),
+    ];
+    // The project is opened before the batch is placed: they wait all the same, as their scope was not asked.
+    w.caido.current = P1;
+    expect(
+      await w.findings.create(P1, planned, {
+        ...AUTO,
+        ifInScope: new Set([VPN, OTHER]),
+      }),
+    ).toEqual({ created: 0, pending: 2 });
+    expect(w.caido.calls).toEqual([]);
+    const waiting = await reopen(w.s).findings.pending(P1);
+    expect(waiting.map((r) => [r.host, r.ifInScope])).toEqual([
+      [VPN, true],
+      [OTHER, true],
+    ]);
+    expect(
+      await over(w.s, w.caido, reopen(w.s)).drainPending(
+        P1,
+        (host) => host === VPN,
+      ),
+    ).toBe(1);
+    expect(w.caido.findings.map((f) => f.host)).toEqual([VPN]);
+    expect(await w.s.repo.findings.pending(P1)).toEqual([]);
+    expect(await w.s.repo.findings.get(P1, OTHER, "stealer_logs")).toBe(
+      undefined,
+    );
   });
 
   it("pending findings stay pending while that project is Private", async () => {
@@ -224,16 +262,26 @@ describe("CaidoFindings", () => {
     // A switch not loaded yet counts as Private.
     const notLoaded = new ProjectSwitch(w.s.repo);
     expect(
-      await new PendingFindings(w.findings, notLoaded, {
-        options: () => DEFAULT_OPTIONS,
-      }).drain(P1),
+      await new PendingFindings(
+        w.findings,
+        notLoaded,
+        {
+          options: () => DEFAULT_OPTIONS,
+        },
+        () => true,
+      ).drain(P1),
     ).toBe(0);
     const privacy = new ProjectSwitch(w.s.repo);
     await privacy.load(P1);
     await privacy.setPrivate(P1, true);
-    const pending = new PendingFindings(w.findings, privacy, {
-      options: () => DEFAULT_OPTIONS,
-    });
+    const pending = new PendingFindings(
+      w.findings,
+      privacy,
+      {
+        options: () => DEFAULT_OPTIONS,
+      },
+      () => true,
+    );
     expect(await pending.drain(P1)).toBe(0);
     expect(w.caido.calls).toEqual([]);
     expect(await w.s.repo.findings.pending(P1)).toHaveLength(2);
@@ -249,9 +297,14 @@ describe("CaidoFindings", () => {
     const privacy = new ProjectSwitch(w.s.repo);
     await privacy.load(P1);
     let options = { ...DEFAULT_OPTIONS, autoFindings: false };
-    const pending = new PendingFindings(w.findings, privacy, {
-      options: () => options,
-    });
+    const pending = new PendingFindings(
+      w.findings,
+      privacy,
+      {
+        options: () => options,
+      },
+      () => true,
+    );
     expect(await pending.drain(P1)).toBe(0);
     expect(await pending.drain(undefined)).toBe(0);
     expect(w.caido.calls).toEqual([]);
@@ -388,7 +441,9 @@ describe("CaidoFindings", () => {
       },
     );
     w.caido.current = P1;
-    expect(await over(w.s, w.caido, reopen(w.s)).drainPending(P1)).toBe(1);
+    expect(
+      await over(w.s, w.caido, reopen(w.s)).drainPending(P1, inAnyScope),
+    ).toBe(1);
     expect(
       w.caido.finding(key("mail.example.com", "login_page"))?.requestId,
     ).toBe(mailLogin);
@@ -460,7 +515,9 @@ describe("CaidoFindings", () => {
     );
     w.caido.traffic("mail.example.com", "/after");
     w.caido.current = P1;
-    expect(await over(w.s, w.caido, reopen(w.s)).drainPending(P1)).toBe(1);
+    expect(
+      await over(w.s, w.caido, reopen(w.s)).drainPending(P1, inAnyScope),
+    ).toBe(1);
     expect(
       w.caido.finding(key("mail.example.com", "login_page"))?.requestId,
     ).toBe(mailLogin);
@@ -698,7 +755,7 @@ describe("CaidoFindings", () => {
     });
     w.caido.traffic(VPN, "/login", { response: FORM_PAGE });
     const later = w.caido.traffic(VPN, "/after");
-    expect(await w.findings.drainPending(P1)).toBe(1);
+    expect(await w.findings.drainPending(P1, inAnyScope)).toBe(1);
     expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(later);
     expect(w.s.logs).toEqual([
       `Hirdman Radar: the saved login page finding of ${VPN} does not say which page it is, so it shows another request to the host`,
@@ -934,7 +991,7 @@ describe("CaidoFindings", () => {
     // With traffic to show, a switch after the lookup still stops the write.
     w.caido.current = P1;
     w.caido.traffic(VPN);
-    expect(await w.findings.drainPending(P1)).toBe(0);
+    expect(await w.findings.drainPending(P1, inAnyScope)).toBe(0);
     expect(count(w.caido.calls, "findings.create")).toBe(0);
     expect(await w.s.repo.findings.pending(P1)).toHaveLength(1);
   });

@@ -11,8 +11,10 @@ import type {
   Snapshot,
 } from "shared";
 
+import { describe } from "../caido/logger";
+
 import { ROWS_EVERY_MS } from "./emitter";
-import { describe, type RadarPlugin } from "./plugin";
+import type { RadarPlugin } from "./plugin";
 import type { ProjectData } from "./project-data";
 import type { ResultsContext } from "./results-api";
 
@@ -65,6 +67,7 @@ export class PageView {
         loadFailed: false,
         savingFails: false,
         privateSaveFailed: false,
+        switchLoadFailed: false,
       };
     }
     const pd = this.p.projects.loaded(c.id);
@@ -76,6 +79,7 @@ export class PageView {
       loadFailed: pd?.loadFailed ?? false,
       savingFails: this.p.saves.savingFails(c.id),
       privateSaveFailed: this.p.privateSaveFailed.has(c.id),
+      switchLoadFailed: this.p.switchLoadFailed.has(c.id),
     };
   }
 
@@ -138,6 +142,7 @@ export class PageView {
       options: this.p.settings.options(),
       pending: this.pendingDto,
       pluginVersion: this.p.version,
+      settingsLoadFailed: this.p.settingsLoadFailed,
     };
   }
 

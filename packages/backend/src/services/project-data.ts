@@ -4,7 +4,7 @@ import {
   type DomainHistory,
   historyIsEmpty,
   type HostResult,
-  type ResultStore,
+  ResultStore,
 } from "core";
 
 import type { ScopeFindings } from "./scope-findings";
@@ -55,6 +55,8 @@ export class ProjectData {
   private histories = new Map<string, DomainHistory>();
   /** Set while saved rows are put under the session's: nothing is queued for saving. */
   private quiet = false;
+  /** Set while a reload runs: changes are noted, not saved, and the reload decides what is saved. */
+  private held: { hosts: Set<string>; domains: Set<string> } | undefined;
 
   constructor(
     readonly id: string,
@@ -112,8 +114,12 @@ export class ProjectData {
       else this.hostsOf.set(d, hosts);
       this.domainChanged(d, hosts.size > 0);
     }
-    if (!this.quiet) this.deps.saveRows(this.id, rows, removed);
     const hosts = [...rows.map((r) => r.host), ...removed];
+    if (this.held !== undefined) {
+      for (const h of hosts) this.held.hosts.add(h);
+    } else if (!this.quiet) {
+      this.deps.saveRows(this.id, rows, removed);
+    }
     if (hosts.length > 0) this.deps.rowsChanged(this.id, hosts);
     this.deps.domainsChanged(this.id, [...domains]);
   }
@@ -131,6 +137,10 @@ export class ProjectData {
     if (historyIsEmpty(history)) this.histories.delete(d);
     else this.histories.set(d, history);
     if (this.quiet || !hasRows || (!newCard && !newHistory)) return;
+    if (this.held !== undefined) {
+      this.held.domains.add(d);
+      return;
+    }
     this.deps.saveDomain(
       this.id,
       d,
@@ -140,13 +150,57 @@ export class ProjectData {
   }
 
   /**
-   * A load that worked after a failed one: the saved rows, cards and histories go under what the session made since,
-   * which the failed load kept from being written. Those are queued again, as their earlier saves were dropped.
+   * A reload starts: from now on changes are not queued for saving, as a batch queued after a working load would
+   * overwrite saved rows. They are noted for `release` or `adopt`, which ends the hold.
+   */
+  holdSaves(): void {
+    this.held ??= { hosts: new Set(), domains: new Set() };
+  }
+
+  /** The reload failed: what changed while it ran is queued as it would have been. */
+  releaseSaves(): void {
+    const held = this.held;
+    this.held = undefined;
+    if (held === undefined) return;
+    const rows: HostResult[] = [];
+    const removed: string[] = [];
+    for (const h of held.hosts) {
+      const r = this.store.peek(h);
+      if (r === undefined) removed.push(h);
+      else rows.push(r);
+    }
+    if (rows.length > 0 || removed.length > 0) {
+      this.deps.saveRows(this.id, rows, removed);
+    }
+    for (const d of held.domains) {
+      if (this.store.domain(d).length === 0) continue;
+      const history = this.store.history(d);
+      this.deps.saveDomain(
+        this.id,
+        d,
+        this.store.card(d),
+        historyIsEmpty(history) ? undefined : history,
+      );
+    }
+  }
+
+  /**
+   * A load that worked after a failed one. The saved rows and the session's are merged as an import is: per host the
+   * newer check wins and a tie keeps the saved row, so a host found since never replaces its saved check. The session's
+   * rows that won, which the failed load kept from being written, are queued again; cards and histories go under the
+   * session's. Ends a hold of the saves.
    */
   adopt(loaded: ResultStore): void {
+    this.held = undefined;
+    const merged = new ResultStore();
+    merged.restore(loaded.all());
+    merged.merge(this.store.all());
     this.quiet = true;
     try {
-      this.store.restore(loaded.all());
+      // Put in place without events: this object listens to the store, and it tells what changed below.
+      for (const r of merged.all()) {
+        if (this.store.peek(r.host) !== r) this.store.put(r);
+      }
       this.store.restoreCards(loaded.cards());
       this.store.restoreHistories(loaded.histories());
     } finally {
@@ -154,7 +208,7 @@ export class ProjectData {
     }
     this.snapshot();
     this.loadFailed = false;
-    const again = this.store.all().filter((r) => loaded.peek(r.host) !== r);
+    const again = merged.all().filter((r) => loaded.peek(r.host) !== r);
     if (again.length > 0) this.deps.saveRows(this.id, again, []);
     const saved = loaded.histories();
     for (const d of this.store.domains()) {

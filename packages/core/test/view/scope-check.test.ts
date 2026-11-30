@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { type ScopeCheckPlan, scopeCheckPlan } from "../../src/index";
+import {
+  SCOPE_HOSTS_LEFT_OUT,
+  SCOPE_MAX_HOSTS,
+  SCOPE_MAX_REQUESTS,
+  type ScopeCheckPlan,
+  scopeCheckPlan,
+  scopeLeftOutText,
+} from "../../src/index";
 
 // Ports the plan of Java ScopeCheckTest: which in-scope hosts "Check in-scope hosts" sends, which it skips as checked in
 // the last day and how many internal names it never sends. The question and the "nothing to check" line are the
@@ -59,5 +66,22 @@ describe("scope check", () => {
     expect(
       scopeCheckPlan(["a.example.com"], undefined, () => undefined, NOW).hosts,
     ).toEqual(["a.example.com"]);
+  });
+});
+
+describe("scope check caps", () => {
+  it("says what a capped check left out, and that checked hosts let the next one go on", () => {
+    expect(scopeLeftOutText(["hosts"])).toBe(SCOPE_HOSTS_LEFT_OUT);
+    expect(SCOPE_HOSTS_LEFT_OUT).toBe(
+      "Only the first 10,000 hosts are listed. Hosts checked in the last 24 h are skipped, so the next check of in-scope hosts goes on with the rest.",
+    );
+    expect(scopeLeftOutText(["requests"])).toBe(
+      "Only the first 50,000 requests of HTTP History were read; hosts seen only in later requests are not listed.",
+    );
+    expect(scopeLeftOutText(["requests", "hosts"])).toBe(
+      `${scopeLeftOutText(["requests"])} ${SCOPE_HOSTS_LEFT_OUT}`,
+    );
+    expect(SCOPE_MAX_HOSTS).toBe(10_000);
+    expect(SCOPE_MAX_REQUESTS).toBe(50_000);
   });
 });

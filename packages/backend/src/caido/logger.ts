@@ -1,3 +1,8 @@
+/** A failure's own words for a log line. */
+export function describe(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /**
  * A log for a note that would come back on every request while its cause lasts: the first note of each kind goes to
  * `log`, later notes of that kind are dropped. Port of the once-only warnings around Java's BurpTransport; the timed

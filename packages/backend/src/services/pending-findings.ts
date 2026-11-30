@@ -6,13 +6,15 @@ import type { Settings } from "./settings";
 /**
  * Findings that wait for their project: when a project is open again, its pending findings are made, unless it is
  * Private (a switch not loaded yet counts as Private) or findings are not created automatically. Call drain after the
- * project's switch is loaded, and again when its Private switch is turned off.
+ * project's switch is loaded, and again when its Private switch is turned off. `inScope` answers for the open project
+ * whether a host is in its scope, for the findings that waited for it.
  */
 export class PendingFindings {
   constructor(
     private readonly findings: Pick<CaidoFindings, "drainPending">,
     private readonly privacy: Pick<ProjectSwitch, "isPrivate">,
     private readonly settings: Pick<Settings, "options">,
+    private readonly inScope: (projectId: string, host: string) => boolean,
   ) {}
 
   /** Makes the project's pending findings when it may; returns how many were made. */
@@ -24,6 +26,8 @@ export class PendingFindings {
     ) {
       return 0;
     }
-    return this.findings.drainPending(projectId);
+    return this.findings.drainPending(projectId, (host) =>
+      this.inScope(projectId, host),
+    );
   }
 }

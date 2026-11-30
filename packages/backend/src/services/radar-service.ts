@@ -15,7 +15,11 @@ import {
   parseTriageStatus,
   planFindings,
   restHosts,
+  SCOPE_MAX_HOSTS,
+  SCOPE_MAX_REQUESTS,
   scopeCheckPlan,
+  type ScopeLeftOut,
+  scopeLeftOutText,
   serverHost,
   StatusText,
   triage,
@@ -39,11 +43,8 @@ import { RadarPlugin } from "./plugin";
 import type { ProjectData } from "./project-data";
 import { copyText, exportText, importInto, rowsOf } from "./results-api";
 
-/** Requests read per page, and pages at most, when "Check in-scope hosts" collects the hosts of the project. */
+/** Requests read per page when "Check in-scope hosts" collects the hosts of the project; see SCOPE_MAX_REQUESTS. */
 const SCOPE_PAGE = 500;
-const SCOPE_PAGES = 100;
-/** Distinct hosts "Check in-scope hosts" collects at most. */
-const SCOPE_HOSTS = 10_000;
 /** Characters of a login page's request or response the page gets at most. */
 const EXCHANGE_CHARS = 1_000_000;
 
@@ -168,44 +169,61 @@ export class RadarService implements RadarApi {
   /** Port of Java ScopeCheckButton's plan: the hosts of the project's requests in its scope; nothing is sent here. */
   async checkInScope(): Promise<ScopeCheckDto> {
     const pd = await this.p.sending();
-    const hosts = await this.scopeHosts(pd);
+    const { hosts, allRead } = await this.scopeHosts(pd);
     const plan = scopeCheckPlan(
       hosts,
       serverHost(this.p.settings.options()),
       (h) => pd.store.lastChecked(h),
       this.p.clock.now(),
     );
+    // Capped after the plan: hosts checked lately are skipped, so the next check goes on with the rest.
+    const leftOut: ScopeLeftOut[] = [];
+    if (!allRead) leftOut.push("requests");
+    if (plan.hosts.length > SCOPE_MAX_HOSTS) leftOut.push("hosts");
+    const send = plan.hosts.slice(0, SCOPE_MAX_HOSTS);
+    if (leftOut.length > 0) {
+      this.p.sdk.console.log(scopeLeftOutText(leftOut));
+    }
     const limits =
-      plan.hosts.length === 0
+      send.length === 0
         ? undefined
         : await this.p.status.limitsNow(this.p.statusOptions(pd.id));
     return {
-      hosts: plan.hosts,
+      hosts: send,
       recent: plan.recent,
       internal: plan.internal,
       ...(limits?.hostsLeft === undefined
         ? {}
         : { hostsLeft: limits.hostsLeft }),
+      ...(leftOut.length === 0 ? {} : { leftOut }),
     };
   }
 
-  /** The distinct hosts of the project's requests in its scope; none without a scope. */
-  private async scopeHosts(pd: ProjectData): Promise<string[]> {
-    if (pd.scopeId === undefined) return [];
-    const hosts = new Set<string>();
+  /**
+   * The distinct hosts of the project's requests that are in its scope, from at most SCOPE_MAX_REQUESTS requests, and
+   * whether every request was read; no host without a scope.
+   */
+  private async scopeHosts(
+    pd: ProjectData,
+  ): Promise<{ hosts: string[]; allRead: boolean }> {
+    if (pd.scopeId === undefined) return { hosts: [], allRead: true };
+    const seen = new Set<string>();
+    const hosts: string[] = [];
     let after: string | undefined;
-    for (let page = 0; page < SCOPE_PAGES; page++) {
+    for (let read = 0; read < SCOPE_MAX_REQUESTS; read += SCOPE_PAGE) {
       let q = this.p.sdk.requests.query().first(SCOPE_PAGE);
       if (after !== undefined) q = q.after(after);
       const found = await q.execute();
       for (const item of found.items) {
-        if (hosts.size >= SCOPE_HOSTS) break;
-        hosts.add(item.request.getHost().toLowerCase());
+        const h = item.request.getHost().toLowerCase();
+        if (seen.has(h)) continue;
+        seen.add(h);
+        if (this.p.view.scopeOf(pd, h) === true) hosts.push(h);
       }
-      if (!found.pageInfo.hasNextPage || hosts.size >= SCOPE_HOSTS) break;
+      if (!found.pageInfo.hasNextPage) return { hosts, allRead: true };
       after = found.pageInfo.endCursor;
     }
-    return [...hosts].filter((h) => this.p.view.scopeOf(pd, h) === true);
+    return { hosts, allRead: false };
   }
 
   async cancelJob(id: number): Promise<void> {

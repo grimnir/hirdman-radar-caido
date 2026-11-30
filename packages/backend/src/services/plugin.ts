@@ -20,7 +20,7 @@ import {
 import type { LeafTransport } from "../caido/answer";
 import { fetchTransport } from "../caido/fetch-transport";
 import { CaidoFindings } from "../caido/findings";
-import { repeatedFailureLog } from "../caido/logger";
+import { describe, repeatedFailureLog } from "../caido/logger";
 import { caidoProjects } from "../caido/projects";
 import { guardedTransport } from "../caido/radar-guard";
 import { radarRouter } from "../caido/radar-router";
@@ -59,11 +59,6 @@ const DRAIN_FAILED =
 const DOMAIN_SAVE_FAILED =
   "Hirdman Radar: a domain's card or history could not be saved";
 
-/** A failure's own words for a log line. */
-export function describe(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 /**
  * sdk.meta.db() opened on first use: Caido's init is not async, so nothing waits for the database before the API and
  * the hooks are registered.
@@ -89,7 +84,10 @@ interface Current {
  * and the traffic hook. The RadarApi (RadarService) and what the page is sent (PageView) work on these parts.
  */
 export class RadarPlugin {
-  /** Resolves once the database, the settings and the current project are loaded; never rejects. */
+  /**
+   * Resolves once the database, the settings and the current project are loaded and the jobs may run; never rejects.
+   * The deletes of server jobs a former load left running go on after it, so a slow server holds up nothing.
+   */
   readonly started: Promise<void>;
   readonly version: string;
   readonly log: Log;
@@ -111,6 +109,10 @@ export class RadarPlugin {
   readonly names = new Map<string, string>();
   /** Projects whose last Private change could not be saved. */
   readonly privateSaveFailed = new Set<string>();
+  /** Projects whose saved Private switch could not be read: they count as Private. */
+  readonly switchLoadFailed = new Set<string>();
+  /** The saved settings could not be read at start. */
+  settingsLoadFailed = false;
 
   private readonly db: Db;
   private readonly pending: PendingFindings;
@@ -202,6 +204,10 @@ export class RadarPlugin {
       this.findings,
       this.switch,
       this.settings,
+      (projectId, host) => {
+        const pd = this.projects.loaded(projectId);
+        return pd !== undefined && this.view.scopeOf(pd, host) === true;
+      },
     );
     this.rows = new RowsEmitter({
       send: (delta) => {
@@ -236,14 +242,19 @@ export class RadarPlugin {
       options: (projectId) => this.findingOptions(projectId),
       inScope: (projectId, host) => {
         const pd = this.projects.loaded(projectId);
-        return pd !== undefined && this.view.scopeOf(pd, host) === true;
+        if (pd === undefined) return undefined;
+        // Without a scope no host is in scope, in any project.
+        if (pd.scopeId === undefined) return false;
+        return this.view.scopeOf(pd, host);
       },
       notes: () => this.gate.last()?.notes,
       loginRequests: (projectId) =>
         this.projects.loaded(projectId)?.loginRequests ?? new Map(),
       findings: this.findings,
-      created: () => {
-        void this.view.refreshPending();
+      created: (projectId) => {
+        // Findings that waited for the scope of the open project are made now.
+        if (projectId === this.current?.id) void this.drain(projectId);
+        else void this.view.refreshPending();
       },
       log: this.log,
     });
@@ -304,6 +315,7 @@ export class RadarPlugin {
     try {
       await this.settings.load();
     } catch (e) {
+      this.settingsLoadFailed = true;
       this.log(SETTINGS_FAILED, e);
     }
     try {
@@ -317,8 +329,9 @@ export class RadarPlugin {
     this.queue.resume();
     this.schedule.start();
     if (this.currentLoaded() !== undefined) this.status.watch();
-    await this.serverJobs.cleanUp();
-    await this.view.refreshPending();
+    void this.view.refreshPending();
+    // Never rejects; each delete waits up to 10 s, so nothing waits for them.
+    void this.serverJobs.cleanUp();
   }
 
   // eslint-disable-next-line @typescript-eslint/no-restricted-types -- Caido gives null while no project is open
@@ -364,8 +377,10 @@ export class RadarPlugin {
   private async loadSwitch(projectId: string): Promise<void> {
     try {
       await this.switch.load(projectId);
+      this.switchLoadFailed.delete(projectId);
     } catch (e) {
       // Not known: it counts as Private, so nothing is sent for the project.
+      this.switchLoadFailed.add(projectId);
       this.log(SWITCH_FAILED, e);
     }
   }
@@ -432,12 +447,20 @@ export class RadarPlugin {
    */
   private async ready(projectId: string, reopened: boolean): Promise<void> {
     const pd = await this.projects.get(projectId);
+    if (reopened && this.switchLoadFailed.has(projectId)) {
+      await this.loadSwitch(projectId);
+    }
     if (reopened && pd.loadFailed) await this.reload(pd);
     if (this.current?.id !== projectId) return;
     this.view.emitProject();
     this.view.send("radar:jobs", this.view.jobsDto());
     this.status.watch();
     this.hook.loaded(projectId);
+    await this.drain(projectId);
+  }
+
+  /** Makes what waited for the project, when it may (see PendingFindings), and tells the page what still waits. */
+  private async drain(projectId: string): Promise<void> {
     try {
       await this.pending.drain(projectId);
     } catch (e) {
@@ -446,12 +469,22 @@ export class RadarPlugin {
     await this.view.refreshPending();
   }
 
-  /** A load that works after a failed one: its rows go under the session's, in the same store. */
+  /**
+   * A load that works after a failed one is merged into the same store (see ProjectData.adopt). What was queued before
+   * is written first, so a failed reload drops none of it; what changes while the load runs waits for its outcome.
+   */
   private async reload(pd: ProjectData): Promise<void> {
-    await this.saves.flush(pd.id);
-    const { store, loadFailed } = await this.repo.loadProject(pd.id);
-    if (loadFailed) return;
-    pd.adopt(store);
+    pd.holdSaves();
+    let adopted = false;
+    try {
+      await this.saves.flush(pd.id);
+      const { store, loadFailed } = await this.repo.loadProject(pd.id);
+      if (loadFailed) return;
+      pd.adopt(store);
+      adopted = true;
+    } finally {
+      if (!adopted) pd.releaseSaves();
+    }
     void pd.scopeFindings?.seed();
   }
 
@@ -491,12 +524,7 @@ export class RadarPlugin {
     if (this.projects.loaded(projectId) !== undefined) {
       this.hook.loaded(projectId);
     }
-    void this.pending
-      .drain(projectId)
-      .catch((e: unknown) => {
-        this.log(DRAIN_FAILED, e);
-      })
-      .then(() => this.view.refreshPending());
+    void this.drain(projectId);
   }
 
   // ----- the radar server and the jobs -----

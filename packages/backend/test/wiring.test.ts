@@ -7,6 +7,8 @@ import {
   OFF_FOR_PROJECT,
   pendingText,
   PRIVATE_HINT,
+  SCOPE_HOSTS_LEFT_OUT,
+  scopeLeftOutText,
 } from "core";
 import type {
   JobsDto,
@@ -141,6 +143,8 @@ async function world(
     current?: string | undefined;
     db?: NodeDb;
     names?: Record<string, string>;
+    /** Changes the fake before the plugin starts. */
+    before?: (fake: FakeSdk) => void;
   } = {},
 ): Promise<World> {
   const fake = new FakeSdk(
@@ -150,6 +154,7 @@ async function world(
   for (const [id, name] of Object.entries(o.names ?? {})) {
     fake.names.set(id, name);
   }
+  o.before?.(fake);
   const radar = startRadar(fake.backend(), { clock: fake.clock });
   await radar.started;
   await settle();
@@ -178,17 +183,32 @@ async function rejects(p: Promise<unknown>): Promise<string> {
   throw new Error("expected a rejection");
 }
 
-const services: RadarService[] = [];
+const worlds: World[] = [];
 
 afterEach(() => {
-  for (const s of services.splice(0)) s.close();
+  const all = worlds.splice(0);
+  for (const w of all) w.radar.close();
   FakeSdk.restore();
+  // Every request any test made through Caido was neither kept in HTTP History nor shown to other plugins.
+  for (const w of all) {
+    for (const call of w.fake.requests.calls) {
+      expect(call.options).toEqual({ save: false, plugins: false });
+    }
+  }
 });
 
 async function started(o: Parameters<typeof world>[0] = {}): Promise<World> {
   const w = await world(o);
-  services.push(w.radar);
+  worlds.push(w);
   return w;
+}
+
+/** The saved row of a host, as the database holds it. */
+function savedRow(db: NodeDb, projectId: string, host: string): unknown {
+  const r = db
+    .rows("hosts")
+    .find((x) => x["project_id"] === projectId && x["host"] === host);
+  return r === undefined ? undefined : JSON.parse(String(r["row_json"]));
 }
 
 describe("backend wiring", () => {
@@ -514,7 +534,11 @@ describe("backend wiring", () => {
     };
     const fake = new FakeSdk(A, db);
     const radar = startRadar(fake.backend(), { clock: fake.clock });
-    services.push(radar);
+    worlds.push({
+      fake,
+      radar,
+      repo: new Repo(db, { clock: fake.clock, log: () => undefined }),
+    });
     expect(fake.registered.size).toBe(23);
     const snap = fake.call("snapshot");
     await settle();
@@ -533,7 +557,6 @@ describe("backend wiring", () => {
   it("unloadStopsWhatInitializeStarted", async () => {
     const w = await started();
     w.radar.close();
-    services.splice(services.indexOf(w.radar), 1);
     const sent = w.fake.server.log().length;
     await advance(w.fake, 2 * 3_600_000, 60_000);
     expect(w.fake.server.log()).toHaveLength(sent);
@@ -687,6 +710,7 @@ describe("backend wiring", () => {
       loadFailed: false,
       savingFails: false,
       privateSaveFailed: false,
+      switchLoadFailed: false,
     });
     expect(snap.rows).toEqual([]);
     expect(
@@ -709,6 +733,214 @@ describe("backend wiring", () => {
     expect(text).toContain("Direct connection: off\n");
     expect(text).toContain("Results: 1 rows, 0 jobs\n");
     expect(text).not.toContain("example.com");
+  });
+
+  it("findings of a job whose project is not open wait for its scope and are made, in scope only, when it opens", async () => {
+    const db = await database(async (repo) => {
+      await repo.setProjectState(A, { scopeId: "s1" });
+    });
+    const w = await started({
+      db,
+      names: { [A]: "Client A", [B]: "Client B" },
+    });
+    w.fake.scopes.set("s1", new Set(["vpn.example.com"]));
+    await w.fake.call("setOptions", { includeOutOfScope: false });
+    const poll = gate<Answer>();
+    w.fake.server.poll = () => poll.promise;
+    await w.fake.call("findAndCheck", "example.com", false);
+    await settle();
+
+    // A is left mid-job: Caido can answer scope only for the open project, so A's scope is not known now.
+    await w.fake.switchProject(B);
+    await settle();
+    poll.open(
+      page(
+        [
+          checkEvent(1, "example.com", true),
+          checkEvent(2, "vpn.example.com", false),
+          { seq: 3, event: "done", data: {} },
+        ],
+        3,
+        true,
+      ),
+    );
+    await settle();
+    await advance(w.fake, 1000);
+    expect(w.fake.caido.titles()).toEqual([]);
+    expect(
+      w.fake.sentEvents<PendingDto>("radar:pending").at(-1)?.projects[0],
+    ).toMatchObject({ projectId: A, projectName: "Client A" });
+
+    // Back in A: the host in A's scope gets its finding, the one out of it does not, and nothing waits any more.
+    await w.fake.switchProject(A);
+    await settle();
+    expect(w.fake.caido.findings.map((f) => f.host)).toEqual([
+      "vpn.example.com",
+    ]);
+    expect(w.fake.sentEvents<PendingDto>("radar:pending").at(-1)).toEqual({
+      projects: [],
+    });
+    // A plugin reload finds nothing left to make.
+    expect(await w.repo.findings.pending(A)).toEqual([]);
+  });
+
+  it("a load that works after a failed one keeps saved checks over hosts found since", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("x.example.com")], []);
+    });
+    db.failReadWhen = (sql) =>
+      sql.includes("FROM hosts") ? new Error("database is locked") : undefined;
+    const w = await started({ db });
+    w.fake.server.subdomains = {
+      domain: "example.com",
+      subdomains: [{ host: "x.example.com" }, { host: "y.example.com" }],
+    };
+    await w.fake.call("findSubdomains", "example.com", false);
+    await advance(w.fake, 2000);
+    const found = await w.fake.call("snapshot");
+    expect(
+      Object.fromEntries(
+        found.rows.map((r) => [r.result.host, r.result.status]),
+      ),
+    ).toEqual({ "x.example.com": "FOUND", "y.example.com": "FOUND" });
+
+    db.failReadWhen = undefined;
+    await w.fake.switchProject(B);
+    await w.fake.switchProject(A);
+    await advance(w.fake, 2000);
+    const shown = await w.fake.call("snapshot");
+    expect(
+      Object.fromEntries(
+        shown.rows.map((r) => [r.result.host, r.result.status]),
+      ),
+    ).toEqual({ "x.example.com": "CHECKED", "y.example.com": "FOUND" });
+    expect(savedRow(db, A, "x.example.com")).toMatchObject({
+      status: "CHECKED",
+    });
+    expect(savedRow(db, A, "y.example.com")).toMatchObject({ status: "FOUND" });
+  });
+
+  it("the deletes of server jobs left running never hold up the page, time out after 10 s and are only logged", async () => {
+    const db = await database(async (repo) => {
+      await repo.setProjectState(A, { runningServerJobs: ["abc"] });
+    });
+    const w = await started({
+      db,
+      before: (fake) => {
+        fake.server.hold = (s) => s.method === "DELETE";
+      },
+    });
+    expect(w.fake.server.log()).toContain("DELETE /api/v1/jobs/abc");
+    expect((await w.fake.call("snapshot")).project.projectId).toBe(A);
+    await w.fake.call("setOptions", { lowest: "LOW" });
+    expect(w.fake.logs.filter((l) => l.startsWith("error"))).toEqual([]);
+    await advance(w.fake, 10_000, 1000);
+    expect(
+      w.fake.logs
+        .filter((l) => l.startsWith("error"))
+        .map((l) => l.split(":")[0]),
+    ).toEqual(["error Hirdman Radar"]);
+    expect(w.fake.logs.some((l) => l.includes("could not be deleted"))).toBe(
+      true,
+    );
+    expect((await w.repo.projectState(A)).runningServerJobs).toEqual([]);
+  });
+
+  it("aFailedReAskAfterAScopeChangeAsksEveryHostAgain", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set());
+    const scopeOf = async () =>
+      (await w.fake.call("snapshot")).rows[0]!.marks.inScope;
+    await w.fake.call("setScope", "s1");
+    expect(await scopeOf()).toBe(false);
+    // The scope changes, and Caido fails the first question after it: the failure is not kept, the next look asks again.
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    w.fake.scopeFails = 1;
+    await w.fake.call("setScope", "s1");
+    expect(await scopeOf()).toBeUndefined();
+    expect(await scopeOf()).toBe(true);
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(3);
+  });
+
+  it("aRowsScopeAfterADomainSwitchIsThatDomains", async () => {
+    // Burp's table asked scope for the domain it switched to; the page gets every domain's rows, each asked for itself.
+    const db = await database(async (repo) => {
+      await repo.saveRows(
+        A,
+        [
+          checked("a.example.com"),
+          hostResult({
+            host: "x.other.org",
+            domain: "other.org",
+            status: "CHECKED",
+            stealer: 1,
+            checkedAt: START - 60_000,
+          }),
+        ],
+        [],
+      );
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set(["x.other.org"]));
+    await w.fake.call("setScope", "s1");
+    const snap = await w.fake.call("snapshot");
+    expect(
+      Object.fromEntries(
+        snap.rows.map((r) => [r.result.host, r.marks.inScope]),
+      ),
+    ).toEqual({ "a.example.com": false, "x.other.org": true });
+    expect(w.fake.scopeAsked.get("x.other.org")).toBe(1);
+  });
+
+  it("check in-scope hosts counts only hosts in scope against its cap and says when it hit it", async () => {
+    const w = await started();
+    w.fake.scopes.set("s1", new Set());
+    for (let i = 0; i < 10_000; i++)
+      w.fake.caido.traffic(`h${i}.example.org`, "/");
+    for (const h of ["a.example.com", "b.example.com"]) {
+      w.fake.caido.traffic(h, "/");
+      w.fake.scopes.get("s1")!.add(h);
+    }
+    await w.fake.call("setScope", "s1");
+    const plan = await w.fake.call("checkInScope");
+    expect(plan.hosts).toEqual(["a.example.com", "b.example.com"]);
+    expect(plan.leftOut).toBeUndefined();
+
+    for (let i = 0; i < 10_000; i++)
+      w.fake.scopes.get("s1")!.add(`h${i}.example.org`);
+    await w.fake.call("setScope", "s1");
+    const capped = await w.fake.call("checkInScope");
+    expect(capped.hosts).toHaveLength(10_000);
+    expect(capped.leftOut).toEqual(["hosts"]);
+    expect(scopeLeftOutText(capped.leftOut!)).toBe(SCOPE_HOSTS_LEFT_OUT);
+    expect(w.fake.logs).toContain(`log ${SCOPE_HOSTS_LEFT_OUT}`);
+  });
+
+  it("a settings or Private switch read that fails is shown, and the switch is read again when the project opens", async () => {
+    const db = await database();
+    db.failReadWhen = (sql) =>
+      sql.includes("FROM settings") || sql.includes("FROM project_state")
+        ? new Error("database is locked")
+        : undefined;
+    const w = await started({ db });
+    const first = await w.fake.call("snapshot");
+    expect(first.settingsLoadFailed).toBe(true);
+    expect(first.project).toMatchObject({
+      private: true,
+      switchLoadFailed: true,
+    });
+    db.failReadWhen = undefined;
+    await w.fake.switchProject(B);
+    await w.fake.switchProject(A);
+    await settle();
+    const again = await w.fake.call("snapshot");
+    expect(again.project).toMatchObject({
+      private: false,
+      switchLoadFailed: false,
+    });
   });
 });
 

@@ -59,12 +59,20 @@ interface CreateOptions {
   readonly force: boolean;
   /** The stored request of each host's login page, by host, as the traffic noted it; it wins over the lookup. */
   readonly loginRequests?: ReadonlyMap<string, string>;
+  /**
+   * Hosts whose scope was not known when their findings were planned (as in scope): their project was not open, and
+   * Caido answers scope only for the open project. Their findings wait as pending in any case, and drainPending makes
+   * them only for hosts in scope then.
+   */
+  readonly ifInScope?: ReadonlySet<string>;
 }
 
 /** A finding to place and, for a login page finding, the request of the page the traffic noted. */
 interface Ask {
   readonly planned: PlannedFinding;
   readonly loginRequestId: string | undefined;
+  /** Made only once the host is known to be in scope; see CreateOptions.ifInScope. */
+  readonly ifInScope?: boolean;
 }
 
 /** A request a finding can show: its id and Caido's object. */
@@ -208,6 +216,7 @@ export class CaidoFindings {
           loginRequestId: p.loginPage
             ? opts.loginRequests?.get(host)
             : undefined,
+          ifInScope: opts.ifInScope?.has(host) === true,
         }));
         await this.placeHost(projectId, host, asks, opts.force, done);
       }
@@ -217,17 +226,25 @@ export class CaidoFindings {
 
   /**
    * Creates the project's pending findings when it is the current project, and returns how many were made. The caller
-   * decides whether they may be made now (Private and the automatic setting): see PendingFindings.
+   * decides whether they may be made now (Private and the automatic setting): see PendingFindings. A finding that
+   * waited for its host's scope is made when `inScope` says yes and dropped otherwise, as it would not have been
+   * planned had the project been open.
    */
-  drainPending(projectId: string): Promise<number> {
+  drainPending(
+    projectId: string,
+    inScope: (host: string) => boolean,
+  ): Promise<number> {
     return this.serial(async () => {
       if (!(await this.isCurrent(projectId))) return 0;
       const asks: Ask[] = [];
       for (const rec of await this.repo.findings.pending(projectId)) {
         // A record whose payload did not read was logged by the repo; it stays as it is.
-        if (rec.payload !== undefined) {
-          asks.push({ planned: rec.payload, loginRequestId: undefined });
+        if (rec.payload === undefined) continue;
+        if (rec.ifInScope === true && !inScope(rec.host)) {
+          await this.repo.findings.dropPending(projectId, rec.host, rec.kind);
+          continue;
         }
+        asks.push({ planned: rec.payload, loginRequestId: undefined });
       }
       const done: Placed = { created: 0, pending: 0 };
       for (const [host, list] of byHost(asks, (a) => a.planned.host)) {
@@ -261,6 +278,10 @@ export class CaidoFindings {
         const toPending = async (): Promise<void> => {
           const made = rec?.state === "created" || rec?.state === "deleted";
           if (made && !force) return;
+          // A finding that already waited without a scope question keeps waiting so.
+          const ifInScope =
+            ask.ifInScope === true &&
+            !(rec?.state === "pending" && rec.ifInScope !== true);
           await this.repo.findings.put({
             projectId,
             host,
@@ -269,10 +290,11 @@ export class CaidoFindings {
             findingId: rec?.findingId,
             requestId: planned.loginPage ? loginId : rec?.requestId,
             payload: planned,
+            ...(ifInScope ? { ifInScope: true } : {}),
           });
           done.pending++;
         };
-        if (!(await this.isCurrent(projectId))) {
+        if (ask.ifInScope === true || !(await this.isCurrent(projectId))) {
           await toPending();
           continue;
         }
