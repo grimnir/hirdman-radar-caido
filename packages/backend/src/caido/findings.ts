@@ -149,7 +149,7 @@ export class CaidoFindings {
    */
   drainPending(projectId: string): Promise<number> {
     return this.serial(async () => {
-      if ((await this.projects.currentId()) !== projectId) return 0;
+      if (!(await this.isCurrent(projectId))) return 0;
       const items: Item[] = [];
       for (const rec of await this.repo.findings.pending(projectId)) {
         // A record whose payload did not read was logged by the repo; it stays as it is.
@@ -177,28 +177,29 @@ export class CaidoFindings {
     done: Placed,
   ): Promise<void> {
     let anchor: Anchor | undefined;
-    const hostAnchor = async (): Promise<Anchor> => {
-      anchor ??= await this.hostAnchor(host, items);
+    const hostAnchor = async (): Promise<Anchor | undefined> => {
+      anchor ??= await this.hostAnchor(projectId, host, items);
       return anchor;
+    };
+    const toPending = async (item: Item): Promise<void> => {
+      await this.repo.findings.put({
+        projectId,
+        host,
+        kind: item.planned.kind,
+        state: "pending",
+        findingId: item.rec?.findingId,
+        requestId: item.loginRequestId ?? item.rec?.requestId,
+        payload: item.planned,
+      });
+      done.pending++;
     };
     try {
       for (const item of items) {
         const { planned, rec } = item;
-        // Asked before each finding: the user may switch projects at any time.
-        if ((await this.projects.currentId()) !== projectId) {
-          if (rec?.state === "created" || rec?.state === "deleted") {
-            if (!force) continue;
-          }
-          await this.repo.findings.put({
-            projectId,
-            host,
-            kind: planned.kind,
-            state: "pending",
-            findingId: rec?.findingId,
-            requestId: item.loginRequestId ?? rec?.requestId,
-            payload: planned,
-          });
-          done.pending++;
+        // Asked before each finding and again before each write: the user may switch projects at any time.
+        if (!(await this.isCurrent(projectId))) {
+          const made = rec?.state === "created" || rec?.state === "deleted";
+          if (force || !made) await toPending(item);
           continue;
         }
         if (rec?.state === "deleted" && !force) continue;
@@ -224,6 +225,10 @@ export class CaidoFindings {
         const shown =
           (await this.loginAnchor(host, item.loginRequestId)) ??
           (await hostAnchor());
+        if (shown === undefined || !(await this.isCurrent(projectId))) {
+          await toPending(item);
+          continue;
+        }
         let made: Finding;
         try {
           made = await this.sdk.findings.create({
@@ -252,6 +257,10 @@ export class CaidoFindings {
     }
   }
 
+  private async isCurrent(projectId: string): Promise<boolean> {
+    return (await this.projects.currentId()) === projectId;
+  }
+
   /** The stored request of the host's login page; undefined when there is none, or it is gone or unreadable. */
   private async loginAnchor(
     host: string,
@@ -269,12 +278,14 @@ export class CaidoFindings {
 
   /**
    * The last stored request to the host; else a request a finding of the host showed before, which is how the GET /
-   * record is reused; else a new GET / record.
+   * record is reused; else a new GET / record, made only while the project is still the current one (undefined when it
+   * is not).
    */
   private async hostAnchor(
+    projectId: string,
     host: string,
     items: readonly Item[],
-  ): Promise<Anchor> {
+  ): Promise<Anchor | undefined> {
     const page = await this.sdk.requests
       .query()
       .filter(hostFilter(host))
@@ -292,6 +303,7 @@ export class CaidoFindings {
       const found = await this.sdk.requests.get(id);
       if (found !== undefined) return { id, request: found.request };
     }
+    if (!(await this.isCurrent(projectId))) return undefined;
     const id = await createRootRecord(this.sdk.graphql, host);
     const made = await this.sdk.requests.get(id);
     if (made === undefined) {

@@ -434,6 +434,25 @@ describe("CaidoFindings", () => {
     ]);
   });
 
+  it("a project switch while the request is looked up makes no GET / record and no finding", async () => {
+    const w = await world();
+    w.caido.failQuery = () => {
+      w.caido.current = P2;
+      return undefined;
+    };
+    expect(
+      await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), AUTO),
+    ).toEqual({ created: 0, pending: 1 });
+    expect(w.caido.created).toEqual([]);
+    expect(count(w.caido.calls, "findings.create")).toBe(0);
+    // With traffic to show, a switch after the lookup still stops the write.
+    w.caido.current = P1;
+    w.caido.traffic(VPN);
+    expect(await w.findings.drainPending(P1)).toBe(0);
+    expect(count(w.caido.calls, "findings.create")).toBe(0);
+    expect(await w.s.repo.findings.pending(P1)).toHaveLength(1);
+  });
+
   // not ported: creatingAgainIgnoresAWalkThatStartedBeforeIt (Burp's walk of its site map; Caido answers by dedupe key)
   // not ported: aBatchOfHostsIsOneWalkOfBurpsIssues (as above)
   // not ported: burpsIssuesAreWalkedForTheirRootsOnly (as above)
