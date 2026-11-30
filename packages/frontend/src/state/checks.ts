@@ -17,7 +17,7 @@ const CHECK_FAILED = "The hosts could not be checked";
 
 /** The hosts a plain check sends: those without a successful check in the last 24 h, as the queue counts them. */
 function toSend(radar: Radar, hosts: readonly string[]): string[] {
-  const now = Date.now();
+  const now = radar.now();
   return hosts.filter((h) => {
     const r = radar.state.rows.get(h)?.result;
     return r === undefined || !freshAt(r, now);

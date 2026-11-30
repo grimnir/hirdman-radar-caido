@@ -60,7 +60,7 @@ const why = (tip: string): string => (s.private ? PRIVATE_HINT : tip);
 const checkTip = computed(() => {
   const d = domainInput(typed.value.trim());
   if (d === undefined) return CHECK_TIP;
-  const now = Date.now();
+  const now = radar.now();
   let hosts = 0;
   for (const v of s.rows.values()) {
     if (v.result.domain === d && (s.rescan || !freshAt(v.result, now))) hosts++;

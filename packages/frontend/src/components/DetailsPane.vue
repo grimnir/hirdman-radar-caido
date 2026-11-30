@@ -9,12 +9,12 @@ import type { Radar } from "@/state/radar-state";
 const {
   radar,
   rows,
-  now = () => Date.now(),
+  now = undefined,
 } = defineProps<{
   radar: Radar;
   /** The selected rows of the table. */
   rows: readonly RowView[];
-  /** The time that dates a saved result ("Checked 5 min ago"); the clock by default. */
+  /** The time that dates a saved result ("Checked 5 min ago"); the page's clock by default. */
   now?: () => number;
 }>();
 const emit = defineEmits<{
@@ -40,7 +40,7 @@ const selected = () => rows.map((v) => s.rows.get(v.host)?.result ?? v.result);
 watch(
   [() => rows, () => rows.map((v) => s.rows.get(v.host))],
   async () => {
-    const shown = model.show(selected(), now());
+    const shown = model.show(selected(), (now ?? radar.now)());
     text.value = model.text;
     if (shown.resetCaret) {
       // Another host: the text starts at the top again.

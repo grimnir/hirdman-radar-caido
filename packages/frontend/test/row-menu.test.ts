@@ -317,6 +317,26 @@ describe("the row menu", () => {
     expect(s.w.find("[data-confirm-text]").text()).toBe(sendQuestion(52));
   });
 
+  it("counts the hosts a check would send by the page's clock, not the system clock", async () => {
+    // The system clock is two weeks ahead of the page's: the counts must not change.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW + 14 * 24 * 3_600_000);
+    try {
+      const hosts = Array.from({ length: 52 }, (_, i) => `h${i}.example.com`);
+      const s = await table(
+        hosts.map((h, i) =>
+          rowOf(h, i < 2 ? { checkedAt: NOW - 3_600_000 } : {}),
+        ),
+      );
+      await openMenu(s, hosts);
+      await pick(s, "check");
+      expect(s.w.find("[data-confirm]").exists()).toBe(false);
+      expect(s.fake.argsOf("checkHosts")).toEqual([[hosts, false]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Check again sends the hosts with the again flag, Re-check failed the failed ones of the domain", async () => {
     const s = await table([
       rowOf("a.example.com"),

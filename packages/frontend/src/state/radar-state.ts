@@ -76,6 +76,8 @@ interface RadarState {
 export interface Radar {
   readonly state: RadarState;
   readonly sdk: FrontendSDK;
+  /** The page's clock: the time that dates rows, estimates and the 24 h rule. Tests pin it. */
+  readonly now: () => number;
   /** Asks the backend for the whole state of the current project again. */
   reload(): Promise<void>;
   /** Ticks or unticks Private for the current project; a refusal is told in a toast. */
@@ -247,6 +249,7 @@ export function useRadarState(
   return {
     state,
     sdk,
+    now,
     reload,
     async setPrivate(on: boolean): Promise<void> {
       state.private = on;

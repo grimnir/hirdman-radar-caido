@@ -12,13 +12,14 @@ import {
 } from "core";
 import PrimeVue from "primevue/config";
 import type { DomainDto, JobDto, RowDto, Snapshot } from "shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 
 import JobsStrip from "../src/components/JobsStrip.vue";
 import Toolbar from "../src/components/Toolbar.vue";
 import { type Radar, useRadarState } from "../src/state/radar-state";
 import {
+  CHECK_TIP,
   isHost,
   otherProjectJobs,
   scopeNothing,
@@ -116,6 +117,37 @@ describe("Toolbar", () => {
 
     await click(w, "[data-check]");
     expect(fake.argsOf("findAndCheck")[1]).toEqual(["example.com", false]);
+  });
+
+  it("the Find and check estimate counts fresh hosts by the page's clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW + 14 * 24 * 3_600_000);
+    try {
+      const { w } = await setup({
+        rows: [rowOf("a.example.com"), rowOf("b.example.com")],
+        meta: {
+          line: { text: "", tryAgain: false, links: [] },
+          footer: "",
+          meta: {
+            limits: {
+              maxHosts: 50,
+              hostsPerHour: 300,
+              hostsLeft: 240,
+              hostsPerSec: 5,
+            },
+          } as never,
+        },
+      });
+      await type(w, D);
+      // Both rows were checked a minute before the page's now: nothing to send, so no estimate.
+      expect(w.find("[data-check]").attributes("title")).toBe(CHECK_TIP);
+      await w.find("#hr-rescan").setValue(true);
+      expect(w.find("[data-check]").attributes("title")).toContain(
+        "Estimate: up to 2 hosts of the 240 left this hour.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("Enter in the field is Find and check; Find subdomains and Show saved scan have their own calls", async () => {
