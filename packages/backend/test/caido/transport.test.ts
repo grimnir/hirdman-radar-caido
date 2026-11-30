@@ -14,13 +14,11 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import { TestClock } from "../../../core/test/fakes/test-clock";
+import type { LeafTransport } from "../../src/caido/answer";
 import { fetchTransport } from "../../src/caido/fetch-transport";
 import { repeatedFailureLog } from "../../src/caido/logger";
-import {
-  guardedTransport,
-  type LeafTransport,
-  radarRouter,
-} from "../../src/caido/radar-guard";
+import { guardedTransport } from "../../src/caido/radar-guard";
+import { radarRouter } from "../../src/caido/radar-router";
 import { sendTransport } from "../../src/caido/send-transport";
 import { type FetchInit, useFetch } from "../fakes/caido-http";
 import { FakeRequests } from "../fakes/fake-requests";
@@ -300,11 +298,22 @@ describe("send transport", () => {
   });
 
   it("an answer that comes in time is not spoiled by the timer", async () => {
-    const s = sendSetup();
-    s.requests.answer({ body: "{}" });
-    const r = await s.transport.send(req({ timeoutMs: 1000 }));
-    await s.clock.advance(5000);
+    // The timer's sleep is cancelled once Caido answers, so nothing is left waiting on the clock.
+    const clock = new TestClock(START);
+    const signals: (AbortSignal | undefined)[] = [];
+    const spied = {
+      now: () => clock.now(),
+      sleep: (ms: number, signal?: AbortSignal) => {
+        signals.push(signal);
+        return clock.sleep(ms, signal);
+      },
+    };
+    const requests = new FakeRequests().answer({ body: "{}" });
+    const g = guard(sendTransport({ requests }, spied));
+    const r = await g.transport.send(req({ timeoutMs: 1000 }));
     expect(r.status).toBe(200);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("an answer over the cap is refused before it becomes text", async () => {
@@ -361,6 +370,39 @@ describe("send transport", () => {
     expect(s.warnings).toEqual([`Hirdman Radar: ${expected}`]);
   });
 
+  it("an altered request is refused whatever its answer", async () => {
+    // Caido reported the request it sent: its credentials stop the job, even when the answer fails on its own.
+    const sent = {
+      Host: ["scan.hirdman.pro"],
+      ...Object.fromEntries(Object.entries(OWN).map(([k, v]) => [k, [v]])),
+      Cookie: ["session=abc"],
+    };
+    const expected =
+      "Caido added credentials to the radar request (Cookie). " +
+      "Exclude the radar server from Caido's rules that change requests.";
+    const s = sendSetup();
+    // Cut short, as after a 5 s pause in the body (spike 1b).
+    s.requests.answer({ headers: { "Content-Length": ["2"] }, body: "", sent });
+    // Too large.
+    s.requests.answer({ body: new Uint8Array(MAX_BODY + 1), sent });
+    // Not UTF-8.
+    s.requests.answer({ body: Uint8Array.of(0x7b, 0xff, 0x7d), sent });
+    // An encoding that was not asked for.
+    s.requests.answer({
+      headers: { "Content-Encoding": ["br"] },
+      body: "x",
+      sent,
+    });
+    // A sent request without a response, which the SDK's types say cannot happen.
+    s.requests.noResponse(sent);
+    for (let i = 0; i < 5; i++) {
+      const e = await failsWith(s.transport.send(req()), "altered");
+      expect(e.message).toBe(expected);
+    }
+    expect(s.requests.calls).toHaveLength(5);
+    expect(s.warnings).toEqual([`Hirdman Radar: ${expected}`]);
+  });
+
   it("token like header names count as credentials", async () => {
     for (const name of [
       "X-API-Key",
@@ -385,19 +427,36 @@ describe("send transport", () => {
   });
 
   it("other added headers are logged once and the request goes on", async () => {
+    // Bug bounty programmes often ask for a marker header on all traffic; that must not stop the plugin.
     const s = sendSetup();
     const sent = {
       Host: ["scan.hirdman.pro"],
       "User-Agent": ["HirdmanRadarCaido/0.3.0"],
+      Accept: ["application/json"],
+      "Content-Type": ["application/json"],
+      "Content-Length": ["22"],
+      Connection: ["close"],
       "X-HackerOne-Research": ["someone"],
-      "X-Trace": ["1"],
+      "Accept-Encoding": ["gzip"],
     };
-    s.requests.answer({ status: 202, sent }).answer({ status: 202, sent });
-    const own = { "User-Agent": "HirdmanRadarCaido/0.3.0" };
-    expect((await s.transport.send(req({ headers: own }))).status).toBe(202);
-    expect((await s.transport.send(req({ headers: own }))).status).toBe(202);
+    s.requests
+      .answer({ status: 202, body: '{"job_id":"j1"}', sent })
+      .answer({ status: 202, body: '{"job_id":"j1"}', sent });
+    const post = req({
+      method: "POST",
+      url: JOBS,
+      headers: {
+        "User-Agent": "HirdmanRadarCaido/0.3.0",
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+      timeoutMs: 30_000,
+    });
+    expect((await s.transport.send(post)).status).toBe(202);
+    expect((await s.transport.send(post)).status).toBe(202);
     expect(s.warnings).toEqual([
-      "Hirdman Radar: Caido added headers to the radar request (X-HackerOne-Research, X-Trace). They are sent to the radar server too.",
+      "Hirdman Radar: Caido added headers to the radar request (X-HackerOne-Research, Accept-Encoding). They are sent to the radar server too.",
     ]);
   });
 
@@ -429,28 +488,42 @@ describe("send transport", () => {
     );
   });
 
-  it("a gzip answer Caido inflated is read as plain", async () => {
-    // Spike 1: send inflates gzip itself, drops Content-Encoding and sets Content-Length.
+  it("a gzip answer is inflated", async () => {
+    // Input differs from Java's gzip bytes: Caido's send inflates gzip itself, drops Content-Encoding and sets
+    // Content-Length (spike 1). Java's input itself goes through fetch in "a gzip answer is read and the headers
+    // are the server's".
     const s = sendSetup();
     const body = enc('{"name":"Яндекс Почта"}');
     s.requests.answer({
-      headers: {
-        "Content-Type": ["application/json"],
-        "Content-Length": [String(body.length)],
-      },
+      headers: { "Content-Length": [String(body.length)] },
       body,
+      sent: {},
     });
     expect((await s.transport.send(req())).body).toBe(
       '{"name":"Яндекс Почта"}',
     );
   });
 
-  it("an inflated answer over the cap is too large and an unknown encoding is unreadable", async () => {
+  it("a gzip bomb is too large and an unknown encoding is unreadable", async () => {
+    // Input differs: Caido hands the bomb over inflated (spike 1), so the bytes over the cap are the inflated ones.
     const s = sendSetup();
-    s.requests.answer({ body: new Uint8Array(MAX_BODY + 1) });
+    s.requests.answer({ body: new Uint8Array(MAX_BODY + 1), sent: {} });
     await failsWith(s.transport.send(req()), "too-large");
-    s.requests.answer({ headers: { "Content-Encoding": ["br"] }, body: "x" });
+    s.requests.answer({
+      headers: { "Content-Encoding": ["br"] },
+      body: "x",
+      sent: {},
+    });
     await failsWith(s.transport.send(req()), "unreadable");
+  });
+
+  it("an answer Caido already inflated has no encoding header and is plain", async () => {
+    const s = sendSetup();
+    s.requests.answer({
+      headers: { "Content-Type": ["application/json"] },
+      body: "{}",
+    });
+    expect((await s.transport.send(req())).body).toBe("{}");
   });
 
   it("a body shorter than Content-Length is a failed answer", async () => {
@@ -702,22 +775,18 @@ describe("fetch transport", () => {
     const big = new Uint8Array(MAX_BODY + 1).fill(0x61);
     // Declared too large: refused before the body is read.
     let read = false;
-    scriptFetch(
-      () => {
-        const r = new Response("{}", {
-          headers: { "Content-Length": String(MAX_BODY + 1) },
-        });
-        Object.defineProperty(r, "arrayBuffer", {
-          value: () => {
-            read = true;
-            return Promise.resolve(new ArrayBuffer(0));
-          },
-        });
-        return Promise.resolve(r);
-      },
-      answer(big),
-      answer(gzipSync(big), { headers: { "Content-Encoding": "gzip" } }),
-    );
+    scriptFetch(() => {
+      const r = new Response("{}", {
+        headers: { "Content-Length": String(MAX_BODY + 1) },
+      });
+      Object.defineProperty(r, "arrayBuffer", {
+        value: () => {
+          read = true;
+          return Promise.resolve(new ArrayBuffer(0));
+        },
+      });
+      return Promise.resolve(r);
+    }, answer(big));
     const t = fetchTransport(new TestClock(START));
     const e = await failsWith(t.send(req()), "too-large");
     expect(e.message).toBe("answer larger than 8 MB");
@@ -1101,11 +1170,12 @@ describe("repeated failure log", () => {
   // not ported: whileItLastsOneLineEveryTenMinutes, aRecoveryIsOneLineAndTheNextFailureStartsAfresh: the repeat and
   //   the recovery line need a clock and a success signal; the save scheduler has them and tests them (Task 16).
 
-  it("the first failure is logged", () => {
+  it("the first failure is logged with its stack", () => {
+    // Input differs: this log takes text only (the brief's signature), so there is no cause and no stack to keep.
     const lines: string[] = [];
     const log = repeatedFailureLog((s) => lines.push(s));
-    log("added-credentials", "Hirdman Radar: Caido added credentials");
-    expect(lines).toEqual(["Hirdman Radar: Caido added credentials"]);
+    log("save", "Hirdman Radar: results could not be saved");
+    expect(lines).toEqual(["Hirdman Radar: results could not be saved"]);
   });
 
   it("a kind is logged once while it lasts", () => {

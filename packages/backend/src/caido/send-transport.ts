@@ -1,8 +1,9 @@
-import { RequestSpec, type RequestsSDK } from "caido:utils";
+import { RequestSpec, type RequestsSDK, type Response } from "caido:utils";
 import {
   type Clock,
   MAX_BODY,
   readBody,
+  type Reply,
   reply,
   TOO_LARGE_MESSAGE,
   TransportError,
@@ -12,11 +13,13 @@ import {
   checkComplete,
   hostOf,
   isCaidoTimeout,
+  type LeafTransport,
   never,
   noResponse,
+  type SentReply,
   timedOut,
+  withSentHeaders,
 } from "./answer";
-import type { LeafTransport, SentReply } from "./radar-guard";
 
 /** The part of Caido's SDK this transport uses. */
 interface SendSdk {
@@ -67,30 +70,46 @@ export function sendTransport(sdk: SendSdk, clock: Clock): LeafTransport {
       } finally {
         stop.abort();
       }
-      const response = sent.response as typeof sent.response | undefined;
-      if (response === undefined) {
-        throw noResponse(host);
+      // What Caido sent is known before the answer is read: every outcome from here carries it, so the guard can
+      // refuse a request that left with credentials even when its answer fails on its own.
+      const request = sent.request as typeof sent.request | undefined;
+      const sentHeaderNames =
+        request === undefined ? undefined : Object.keys(request.getHeaders());
+      try {
+        const answer = readAnswer(host, sent.response);
+        return sentHeaderNames === undefined
+          ? answer
+          : { ...answer, sentHeaderNames };
+      } catch (e) {
+        const failure = e instanceof TransportError ? e : noResponse(host, e);
+        throw sentHeaderNames === undefined
+          ? failure
+          : withSentHeaders(failure, sentHeaderNames);
       }
-      const named: Record<string, string> = {};
-      for (const [name, values] of Object.entries(response.getHeaders())) {
-        const first = values[0];
-        if (first !== undefined) named[name] = first;
-      }
-      const status = response.getCode();
-      const headers = reply(status, named, "").headers;
-      const body = response.getBody();
-      if (body !== undefined && body.length > MAX_BODY) {
-        throw new TransportError("too-large", TOO_LARGE_MESSAGE);
-      }
-      const bytes = body?.toRaw() ?? new Uint8Array(0);
-      if (bytes.length > MAX_BODY) {
-        throw new TransportError("too-large", TOO_LARGE_MESSAGE);
-      }
-      checkComplete(host, status, headers, bytes.length);
-      return {
-        ...reply(status, headers, readBody(bytes, headers["content-encoding"])),
-        sentHeaderNames: Object.keys(sent.request.getHeaders()),
-      };
     },
   };
+}
+
+/** The answer as a Reply: size cap, complete body, UTF-8 text. */
+function readAnswer(host: string, response: Response | undefined): Reply {
+  if (response === undefined) {
+    throw noResponse(host);
+  }
+  const named: Record<string, string> = {};
+  for (const [name, values] of Object.entries(response.getHeaders())) {
+    const first = values[0];
+    if (first !== undefined) named[name] = first;
+  }
+  const status = response.getCode();
+  const headers = reply(status, named, "").headers;
+  const body = response.getBody();
+  if (body !== undefined && body.length > MAX_BODY) {
+    throw new TransportError("too-large", TOO_LARGE_MESSAGE);
+  }
+  const bytes = body?.toRaw() ?? new Uint8Array(0);
+  if (bytes.length > MAX_BODY) {
+    throw new TransportError("too-large", TOO_LARGE_MESSAGE);
+  }
+  checkComplete(host, status, headers, bytes.length);
+  return reply(status, headers, readBody(bytes, headers["content-encoding"]));
 }

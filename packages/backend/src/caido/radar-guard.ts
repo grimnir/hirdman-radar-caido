@@ -1,24 +1,12 @@
 import {
   classifyAddedHeaders,
   parseServerUrl,
-  type Reply,
-  type SendRequest,
   type Transport,
   TRANSPORT_HEADERS,
   TransportError,
 } from "core";
 
-import { gotNoHeaders } from "./answer";
-
-/** A Reply from a transport that knows how Caido sent the request: the header names as they left. */
-export interface SentReply extends Reply {
-  readonly sentHeaderNames?: readonly string[];
-}
-
-/** One way to the radar server. Any Transport is one; send's replies also tell what Caido sent. */
-export interface LeafTransport {
-  send(req: SendRequest): Promise<SentReply>;
-}
+import { type LeafTransport, sentHeadersOf } from "./answer";
 
 /** The headers the radar client sets, lower-cased; a request with any other is a bug in the plugin. */
 const ALLOWED_HEADERS: ReadonlySet<string> = new Set([
@@ -33,7 +21,6 @@ const OTHER_HOST =
   "Only the Server URL is contacted; this request was for another address";
 /** No spaces, controls or anything past ASCII: the client encodes what it puts in a URL. */
 const PLAIN_URL = /^[\x21-\x7e]+$/;
-const SUBDOMAINS_PATH = "/api/v1/subdomains";
 
 /** A request goes only to the Server URL's scheme, host and port; a Server URL that does not parse allows nothing. */
 function forServer(url: string, serverUrl: string): boolean {
@@ -84,8 +71,9 @@ interface GuardOptions {
 
 /**
  * Checks every request before it leaves, in this order: the project is not Private, the URL is the Server URL's,
- * the headers are the client's own. After the answer, the headers Caido reports for the sent request must not carry
- * credentials (only send reports them; fetch goes around Caido).
+ * the headers are the client's own. Once Caido reports the sent request, its headers must not carry credentials,
+ * whether the answer is good or failed; "altered" wins over any other outcome (only send reports them; fetch goes
+ * around Caido).
  */
 export function guardedTransport(o: GuardOptions): Transport {
   return {
@@ -107,55 +95,20 @@ export function guardedTransport(o: GuardOptions): Transport {
           throw new Error(`radar request header not allowed: ${name}`);
         }
       }
-      const r = await o.inner().send(req);
+      let r;
+      try {
+        r = await o.inner().send(req);
+      } catch (e) {
+        // A request that left with credentials is "altered" whatever else went wrong with its answer: a network
+        // failure would be retried and send them again.
+        const sent = sentHeadersOf(e);
+        if (sent !== undefined) checkSentHeaders(sent, req.headers, o.warn);
+        throw e;
+      }
       if (r.sentHeaderNames !== undefined) {
         checkSentHeaders(r.sentHeaderNames, req.headers, o.warn);
       }
       return { status: r.status, headers: r.headers, body: r.body };
-    },
-  };
-}
-
-function isSubdomainList(req: SendRequest): boolean {
-  if (req.method !== "GET") return false;
-  const path = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(req.url)?.[1];
-  return path === SUBDOMAINS_PATH;
-}
-
-interface RouterOptions {
-  /** Through Caido's sdk.requests.send, guarded. */
-  send: Transport;
-  /** Through fetch from caido:http, guarded. */
-  fetch: Transport;
-  /** The setting "Direct connection with certificate check". */
-  direct: () => boolean;
-}
-
-/**
- * Picks the way for each request (design 6.2). With the direct setting on, everything goes through fetch and nothing
- * through send. Otherwise everything goes through send except GET /api/v1/subdomains: send gives up waiting for the
- * answer's headers after 30 s and the server may search for 60 s, so the list goes through fetch, and once more
- * through send only when fetch failed before any answer headers came (refused, DNS, TLS). Once headers came, any
- * failure stands (a body cut short, too large or unreadable, any status), as do a timeout and a block. Each attempt
- * passes its transport's guard.
- */
-export function radarRouter(o: RouterOptions): Transport {
-  return {
-    async send(req) {
-      if (o.direct()) {
-        return o.fetch.send(req);
-      }
-      if (!isSubdomainList(req)) {
-        return o.send.send(req);
-      }
-      try {
-        return await o.fetch.send(req);
-      } catch (e) {
-        if (gotNoHeaders(e)) {
-          return o.send.send(req);
-        }
-        throw e;
-      }
     },
   };
 }

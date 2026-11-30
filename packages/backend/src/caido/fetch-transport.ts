@@ -27,7 +27,7 @@ import {
 type FetchOpts = RequestOpts & { redirect: "manual" };
 
 const REDIRECTED =
-  "The answer came from another address than the Server URL; it is not used";
+  "The answer came from an address other than the Server URL; it is not used";
 
 /** An abort, as Caido's fetch reports it: a DOMException that is no Error (spike 1c), or an Error named so. */
 function isAbort(e: unknown): boolean {

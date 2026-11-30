@@ -67,10 +67,10 @@ export class FakeRequests {
   }
 
   /** The next send resolves without a response, which the SDK's types say cannot happen. */
-  noResponse(): this {
+  noResponse(sent?: Record<string, string[]>): this {
     this.script.push((spec) =>
       Promise.resolve({
-        request: { getHeaders: () => sentByDefault(spec) },
+        request: { getHeaders: () => sent ?? sentByDefault(spec) },
       } as unknown as RequestSendPayload),
     );
     return this;

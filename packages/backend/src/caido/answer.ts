@@ -1,6 +1,20 @@
-import { oneLine, TransportError } from "core";
+import { oneLine, type Reply, type SendRequest, TransportError } from "core";
 
-// What both transports do with an answer and its failures, so they report the same way.
+// What both transports do with an answer and its failures, so they report the same way, and the shapes the guard
+// and the transports share.
+
+/** A Reply from a transport that knows how Caido sent the request: the header names as they left. */
+export interface SentReply extends Reply {
+  readonly sentHeaderNames?: readonly string[];
+}
+
+/**
+ * One way to the radar server. Any Transport is one; send's replies also tell what Caido sent, and so do its failures
+ * (see sentHeadersOf).
+ */
+export interface LeafTransport {
+  send(req: SendRequest): Promise<SentReply>;
+}
 
 /** The host of a URL for messages, without the port. */
 export function hostOf(url: string): string {
@@ -26,6 +40,23 @@ export function noResponse(host: string, cause?: unknown): TransportError {
       ? `No response from ${host}`
       : `No response from ${host}: ${text}`,
   );
+}
+
+/** The header names of the request Caido sent, for failures that came after Caido reported it. */
+const sentHeaders = new WeakMap<TransportError, readonly string[]>();
+
+/** Attaches the header names Caido reports for the sent request to a failure, so the guard can check them too. */
+export function withSentHeaders(
+  e: TransportError,
+  names: readonly string[],
+): TransportError {
+  sentHeaders.set(e, names);
+  return e;
+}
+
+/** The sent request's header names a failure carries; undefined when Caido reported no sent request. */
+export function sentHeadersOf(e: unknown): readonly string[] | undefined {
+  return e instanceof TransportError ? sentHeaders.get(e) : undefined;
 }
 
 /** Failures that came before any answer headers; kept apart from TransportFailure, which core sees. */
