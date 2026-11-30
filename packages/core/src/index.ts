@@ -403,6 +403,16 @@ export {
 } from "./view/server-status";
 export { summaryLine } from "./view/summary-line";
 export {
+  type DomainAsk,
+  domainAsk,
+  internalName,
+  NOT_A_DOMAIN,
+  PRIVATE_HINT,
+} from "./view/domain-input";
+export { pendingText } from "./view/pending-text";
+export { importantCount, NONE_LEFT, restHosts } from "./view/rest-check";
+export { type ScopeCheckPlan, scopeCheckPlan } from "./view/scope-check";
+export {
   editTriage,
   f2Applies,
   setTriageStatus,
