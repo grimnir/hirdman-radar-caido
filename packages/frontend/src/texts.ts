@@ -347,3 +347,76 @@ export const JOB_STOP = "Stop";
 export const JOB_RETRY = "Retry";
 export const otherProjectJobs = (n: number): string =>
   `${plural(n, "job")} in other projects`;
+
+/*
+ * The row menu and its dialogs: Burp's RadarTab, TriageDialog and BurpRepeater texts with the replacement table. These
+ * differ from Burp on purpose, or have no Burp source:
+ * - the Replay tip and line name Replay and "Caido had no stored request" where Burp names Repeater and its stores.
+ * - SEND_FILES and its tip, and the line after it, have no Burp source: Burp's Intruder payload sets become a file in
+ *   Caido's Files.
+ * - "Create findings for selected hosts" is core's label; Burp's says "issues".
+ *
+ * not ported: Burp's F2 on the Triage cell opens the triage dialog. The table has no cell focus, so "Triage and note..."
+ * in the menu is the way in.
+ * not ported: the Send mnemonic (S) of the Send / Cancel dialog; Cancel keeps the keyboard and Escape cancels.
+ */
+
+/** The menu item Burp has no row for: the selected hosts as a text file in Caido's Files. */
+export const SEND_FILES = "Send hosts to Files";
+export const SEND_FILES_TIP =
+  "Saves the host names, one per line, as a text file in Files. Automate takes it as a payload list. Nothing is sent.";
+
+export const REPLAY_TIP = "Nothing is sent until you click Send in Replay";
+export const REPORT_TIP =
+  "One Markdown block per selected host for a report: counts, sources, login page and check date. The triage note is " +
+  "not included.";
+
+/** The line after "Send login page to Replay"; `built` are the hosts whose request Replay got new. */
+export function replayLine(
+  opened: number,
+  cut: number,
+  built: readonly string[],
+): string {
+  if (opened === 0 && cut === 0) {
+    return "Hirdman Radar: none of the selected hosts has a login page";
+  }
+  let line = `Hirdman Radar: opened ${plural(opened, "login page")} in Replay, nothing was sent`;
+  if (cut > 0) {
+    line += `. ${cut} more were not opened, send fewer at a time`;
+  }
+  if (built.length > 0) {
+    const listed = built.slice(0, 5).join(", ");
+    const more = built.length > 5 ? ` and ${built.length - 5} more` : "";
+    line += `. Caido had no stored request for ${listed}${more}, so Replay has ${built.length === 1 ? "a new one" : "new ones"}`;
+  }
+  return line;
+}
+
+/** The line after "Send hosts to Files". */
+export function filesLine(hosts: number, name: string): string {
+  return `Hirdman Radar: saved ${plural(hosts, "host")} in Files as ${name}`;
+}
+
+/** The line after "Create findings for selected hosts"; `outOfScope` is the hint about hosts left out, or "". */
+export function findingsLine(
+  created: number,
+  hosts: number,
+  outOfScopeHint: string,
+): string {
+  return `Hirdman Radar: created ${plural(created, "finding")} for ${plural(hosts, "host")}${outOfScopeHint === "" ? "" : `. ${outOfScopeHint}`}`;
+}
+
+/** Remove / Cancel with Cancel as the default: a removed check costs a server check to get back. */
+export const REMOVE = "Remove";
+export const removeQuestion = (n: number): string =>
+  `Remove ${plural(n, "host")} from the results?`;
+
+/** The triage dialog. */
+export const TRIAGE_STATUS_LABEL = "Status";
+export const TRIAGE_OK = "OK";
+export const triageTitle = (hosts: number): string =>
+  hosts === 1 ? "Triage" : `Triage of ${hosts} hosts`;
+export const triageNoteLabel = (single: boolean): string =>
+  single ? "Note, kept in this project only" : "Each host keeps its own note.";
+export const triageCounter = (n: number, max: number): string =>
+  `${n} of ${max}`;

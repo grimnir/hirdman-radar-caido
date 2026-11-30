@@ -5,6 +5,7 @@ import {
   rowView,
   type RowView,
   type ShowFilter,
+  type Triage,
 } from "core";
 import type {
   DomainDto,
@@ -62,8 +63,13 @@ interface RadarState {
   search: string;
   /** The Rescan box of the toolbar; the done line's "find again with Rescan" ticks it. */
   rescan: boolean;
-  /** The question asked before more than a few hosts are sent, until it is answered. */
-  ask: { question: string; run: () => void } | undefined;
+  /**
+   * The question asked before more than a few hosts are sent, or before a removal, until it is answered. `yes` is the
+   * label of the button that goes ahead; Send when it is missing.
+   */
+  ask: { question: string; run: () => void; yes?: string } | undefined;
+  /** The triage dialog: the hosts it is for and the triage of the first one, until it is closed. */
+  triage: { hosts: readonly string[]; current: Triage } | undefined;
 }
 
 /** The page's state and what the page asks the backend to change. */
@@ -82,8 +88,11 @@ export interface Radar {
   dismissNotice(): Promise<void>;
   /** Runs a backend call the user asked for; a refusal is told in a toast, and false is answered then. */
   attempt(what: string, call: () => Promise<unknown>): Promise<boolean>;
-  /** Asks before more than a few hosts are sent; `run` goes ahead only on Send. Cancel is the default. */
-  confirm(question: string, run: () => void): void;
+  /**
+   * Asks before more than a few hosts are sent; `run` goes ahead only on the `yes` button (Send by default). Cancel is
+   * the default. The question closes by itself when Private is ticked or another project opens.
+   */
+  confirm(question: string, run: () => void, yes?: string): void;
   /** Send (true) or Cancel (false) on the question shown. */
   answer(yes: boolean): void;
   /**
@@ -91,6 +100,10 @@ export interface Radar {
    * leaves the last known limits; undefined while none are known.
    */
   limitsNow(): Promise<Limits | undefined>;
+  /** Opens the triage dialog for `hosts`, starting from the triage of the first one. */
+  askTriage(hosts: readonly string[], current: Triage): void;
+  /** Closes the triage dialog without saving. */
+  closeTriage(): void;
   /** Shows the settings on the plugin page, from anywhere in Caido. */
   openSettings(): void;
   /** Stops listening to the backend and to Caido. */
@@ -129,6 +142,7 @@ export function useRadarState(
     search: "",
     rescan: false,
     ask: undefined,
+    triage: undefined,
   });
   // Only the newest snapshot is shown; an older one that answers late is dropped.
   let asked = 0;
@@ -153,6 +167,7 @@ export function useRadarState(
     state.search = "";
     state.rescan = false;
     state.ask = undefined;
+    state.triage = undefined;
   };
 
   // Answers and events come in the order the backend sent them (spike section 6), so a snapshot is never older than an
@@ -160,6 +175,8 @@ export function useRadarState(
   const apply = (s: Snapshot): void => {
     state.project = s.project;
     state.private = s.project.private;
+    // A question about a send is moot once the project sends nothing.
+    if (state.private) state.ask = undefined;
     state.rows.clear();
     for (const r of s.rows) state.rows.set(r.result.host, viewOf(r));
     state.domains.clear();
@@ -214,6 +231,7 @@ export function useRadarState(
       switchTo(p.projectId);
       state.project = p;
       state.private = p.private;
+      if (state.private) state.ask = undefined;
       void reload();
     }),
     sdk.projects.onCurrentProjectChange((e) => {
@@ -232,6 +250,8 @@ export function useRadarState(
     reload,
     async setPrivate(on: boolean): Promise<void> {
       state.private = on;
+      // Nothing is sent in a Private project, so a question about sending has no answer to wait for.
+      if (on) state.ask = undefined;
       try {
         await sdk.backend.setPrivate(on);
       } catch (e) {
@@ -292,8 +312,9 @@ export function useRadarState(
         return false;
       }
     },
-    confirm(question: string, run: () => void): void {
-      state.ask = { question, run };
+    confirm(question: string, run: () => void, yes?: string): void {
+      state.ask =
+        yes === undefined ? { question, run } : { question, run, yes };
     },
     async limitsNow(): Promise<Limits | undefined> {
       try {
@@ -303,6 +324,12 @@ export function useRadarState(
         // The server line tells what failed; the last known limits stand.
       }
       return state.meta.meta?.limits;
+    },
+    askTriage(hosts: readonly string[], current: Triage): void {
+      state.triage = { hosts, current };
+    },
+    closeTriage(): void {
+      state.triage = undefined;
     },
     answer(yes: boolean): void {
       const a = state.ask;

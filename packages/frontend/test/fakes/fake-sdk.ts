@@ -87,6 +87,19 @@ export class FakeSdk {
   readonly sidebar: { name: string; path: string }[] = [];
   readonly settingsSlots: { slot: string; content: unknown }[] = [];
   readonly goTo: unknown[] = [];
+  /** What Replay was given. `sent` stays empty: a request is only put into a session, never sent. */
+  readonly replay = {
+    collections: [] as { id: string; name: string }[],
+    sessions: [] as {
+      id: string;
+      name: string;
+      collectionId: string | undefined;
+      source: unknown;
+    }[],
+    sent: [] as unknown[],
+  };
+  /** The files put into Caido's Files. */
+  readonly files: File[] = [];
   handlers: Handlers = {
     snapshot: () => snapshot(),
     getOptions: () => snapshot().options,
@@ -165,6 +178,37 @@ export class FakeSdk {
         },
         goTo: (route: unknown) => {
           this.goTo.push(route);
+        },
+      },
+      replay: {
+        getCollections: () => this.replay.collections,
+        createCollection: (name: string) => {
+          const c = { id: `c${this.replay.collections.length + 1}`, name };
+          this.replay.collections.push(c);
+          return Promise.resolve(c);
+        },
+        createSession: (source: unknown, collectionId?: string) => {
+          const id = `s${this.replay.sessions.length + 1}`;
+          this.replay.sessions.push({ id, name: "", collectionId, source });
+          return Promise.resolve({ id, name: "", collectionId });
+        },
+        renameSession: (id: string, name: string) => {
+          const s = this.replay.sessions.find((x) => x.id === id);
+          if (s !== undefined) s.name = name;
+          return Promise.resolve({ id, name });
+        },
+        sendRequest: (...args: unknown[]) => {
+          this.replay.sent.push(args);
+          return Promise.resolve();
+        },
+      },
+      files: {
+        create: (file: File) => {
+          this.files.push(file);
+          return Promise.resolve({
+            id: `f${this.files.length}`,
+            name: file.name,
+          });
         },
       },
       sidebar: {

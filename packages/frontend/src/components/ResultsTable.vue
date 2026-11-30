@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  CANCEL,
   COLUMNS,
   type DomainHistory,
   DomainsOverview,
@@ -11,16 +10,12 @@ import {
   importantText,
   jobStateFinished,
   leaksOutOfScope,
-  limitsAllowance,
   OVERVIEW_COLUMNS,
   parseQuery,
   PRIVATE_HINT,
-  QUIET_HOSTS,
   restHosts,
   ResultStore,
   type RowView,
-  SEND,
-  sendQuestion,
   SHOW_FILTERS,
   showFilterLabel,
   startHereOrder,
@@ -39,6 +34,7 @@ import {
   watch,
 } from "vue";
 
+import ConfirmDialog from "./ConfirmDialog.vue";
 import { MARGIN, NameColumn } from "./name-column";
 import {
   cellLook,
@@ -51,9 +47,10 @@ import {
   sortRows,
 } from "./results-view";
 import { backgroundOf, type Rgb } from "./risk-colors";
+import RowMenu from "./RowMenu.vue";
 import SummaryLine from "./SummaryLine.vue";
 
-import { checkStale } from "@/state/checks";
+import { checkMostImportant, checkRest, checkStale } from "@/state/checks";
 import type { Radar } from "@/state/radar-state";
 import {
   CHECK_THEM,
@@ -62,7 +59,6 @@ import {
   outOfScope,
   OVERVIEW_TIP,
   restLine,
-  restQuestion,
   SEARCH_LABEL,
   SEARCH_PLACEHOLDER,
   searchTip,
@@ -241,57 +237,41 @@ const offerImportant = computed(
     importantN.value < rest.value.hosts.length,
 );
 
+// The buttons that ask the server for its limits are off while the question is on its way.
+const busy = ref(false);
+const guarded = async (call: () => Promise<void>): Promise<void> => {
+  busy.value = true;
+  try {
+    await call();
+  } finally {
+    busy.value = false;
+  }
+};
+
 const checkThem = (): void => {
   const r = rest.value;
   if (r === undefined || s.private) return;
-  const send = (): void => {
-    void radar.attempt("The hosts could not be checked", () =>
-      radar.sdk.backend.checkHosts(r.hosts, false),
-    );
-  };
-  if (r.hosts.length <= QUIET_HOSTS) send();
-  else {
-    radar.confirm(
-      restQuestion(
-        r.hosts.length,
-        r.domain,
-        limitsAllowance(r.hosts.length, limits.value),
-      ),
-      send,
-    );
-  }
+  void guarded(() => checkRest(radar, r.domain, r.hosts));
 };
 
 const checkImportant = (): void => {
   const r = rest.value;
   if (r === undefined || s.private) return;
-  const n = importantN.value;
-  const send = (): void => {
-    void radar.attempt("The hosts could not be checked", () =>
+  void guarded(() =>
+    checkMostImportant(radar, r.hosts.length, (n) =>
       radar.sdk.backend.checkTop(n, r.domain),
-    );
-  };
-  if (n <= QUIET_HOSTS) send();
-  else {
-    radar.confirm(sendQuestion(n), send);
-  }
+    ),
+  );
 };
 
 /** The Show filter "Checked more than 7 days ago" offers to check the hosts it lists again. */
 const staleShown = computed(
   () => s.show === "STALE" && s.domain !== undefined && shown.value.length > 0,
 );
-// The button is off while the question's limits are on their way.
-const busy = ref(false);
-const checkStaleHosts = async (): Promise<void> => {
+const checkStaleHosts = (): void => {
   if (s.private) return;
   const hosts = shown.value.map((v) => v.host);
-  busy.value = true;
-  try {
-    await checkStale(radar, hosts);
-  } finally {
-    busy.value = false;
-  }
+  void guarded(() => checkStale(radar, hosts));
 };
 
 const outOfScopeCount = computed(() =>
@@ -388,10 +368,33 @@ watch(shown, () => {
   readBackground();
 });
 
+const menu = ref<InstanceType<typeof RowMenu>>();
+
+// A right click on an unselected row acts on that row alone, as elsewhere in Caido.
+const onContext = (e: { originalEvent: Event; data: RowView }): void => {
+  const ev = e.originalEvent as MouseEvent;
+  ev.preventDefault();
+  if (!selectedHosts.value.has(e.data.host)) selection.value = [e.data];
+  menu.value?.open(ev.clientX, ev.clientY);
+};
+
 const onTableKey = (e: KeyboardEvent): void => {
-  if (e.key === "Enter" && selection.value.length > 0) {
+  if (selection.value.length === 0) return;
+  const copyKey = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (e.key === "Enter") {
     e.preventDefault();
     emit("details");
+  } else if (copyKey && !e.altKey && e.key.toLowerCase() === "c") {
+    // The table's own copy would take every cell; this copies host names like the menu.
+    e.preventDefault();
+    menu.value?.copyHosts();
+  } else if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    menu.value?.removeSelected();
+  } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+    e.preventDefault();
+    const box = tableBox.value?.getBoundingClientRect();
+    menu.value?.open((box?.left ?? 0) + 40, (box?.top ?? 0) + 40);
   }
 };
 
@@ -537,7 +540,9 @@ defineExpose({
         column-resize-mode="expand"
         size="small"
         :row-class="() => 'h-7'"
+        context-menu
         @sort="onSort"
+        @row-contextmenu="onContext"
         @column-resize-end="hostFit.drag()"
       >
         <Column
@@ -574,7 +579,7 @@ defineExpose({
         v-if="offerImportant"
         data-check-important
         :label="importantText(importantN)"
-        :disabled="s.private"
+        :disabled="s.private || busy"
         :title="s.private ? PRIVATE_HINT : undefined"
         size="small"
         @click="checkImportant"
@@ -582,32 +587,19 @@ defineExpose({
       <Button
         data-check-rest
         :label="CHECK_THEM"
-        :disabled="s.private"
+        :disabled="s.private || busy"
         :title="s.private ? PRIVATE_HINT : undefined"
         size="small"
         @click="checkThem"
       />
     </div>
-    <div
-      v-if="s.ask !== undefined"
-      data-confirm
-      class="flex items-center gap-2"
-    >
-      <span class="min-w-0 flex-1">{{ s.ask.question }}</span>
-      <Button
-        data-send
-        :label="SEND"
-        size="small"
-        @click="radar.answer(true)"
-      />
-      <Button
-        data-cancel
-        :label="CANCEL"
-        severity="secondary"
-        size="small"
-        autofocus
-        @click="radar.answer(false)"
-      />
-    </div>
+    <RowMenu
+      ref="menu"
+      :radar="radar"
+      :selection="selection"
+      :domain-rows="domainRows"
+      @closed="tableBox?.focus()"
+    />
+    <ConfirmDialog :radar="radar" />
   </div>
 </template>

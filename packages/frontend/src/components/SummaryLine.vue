@@ -7,15 +7,14 @@ import {
   importantCount,
   type OverviewRow,
   PRIVATE_HINT,
-  QUIET_HOSTS,
   type RowView,
-  sendQuestion,
   summaryLine,
   type ViewLink,
 } from "core";
 import Button from "primevue/button";
 import { computed, reactive, watch } from "vue";
 
+import { checkMostImportant } from "@/state/checks";
 import type { Radar } from "@/state/radar-state";
 import { CLOSE, overviewSummary } from "@/texts";
 
@@ -146,21 +145,16 @@ const run = (link: ViewLink): void => {
       return;
     case "check-top": {
       if (s.private) return;
-      const n = link.count ?? 0;
-      const send = (): void => {
-        void radar
-          .attempt("The hosts could not be checked", () =>
-            radar.sdk.backend.checkTop(n, domain),
-          )
-          .then((ok) => {
-            if (ok) {
-              done.importantQueued();
-              sync();
-            }
-          });
-      };
-      if (n > QUIET_HOSTS) radar.confirm(sendQuestion(n), send);
-      else send();
+      // The link names how many hosts the last /meta allowed; the limits are asked afresh before the question.
+      void checkMostImportant(
+        radar,
+        link.count ?? 0,
+        (n) => radar.sdk.backend.checkTop(n, domain),
+        () => {
+          done.importantQueued();
+          sync();
+        },
+      );
       return;
     }
     default:
