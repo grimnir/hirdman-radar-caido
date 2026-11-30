@@ -28,6 +28,11 @@ export const SETTINGS_TIP = "Opens Hirdman Radar > Settings.";
 export const VERSION_TIP =
   "Plugin version. Right-click to copy diagnostics for a problem report.";
 
+/** Shown on the plugin page after a project change while Caido's scope is unset, until Caido reports a scope change. */
+export const SCOPE_RELOAD_NOTE =
+  "Caido has no scope set for this project. If you pick a scope after switching projects, " +
+  "you may need to reload Caido's page before Hirdman Radar sees it.";
+
 /** The first-run notice: what leaves Caido, shown until "Got it". */
 export const NOTICE: readonly string[] = [
   "Hirdman Radar sends the domains and host names you pick to the radar server and gets back counts only. " +

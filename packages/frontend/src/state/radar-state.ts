@@ -56,6 +56,11 @@ interface RadarState {
   loaded: boolean;
   /** "Got it" was pressed on the first-run notice; true until the backend said otherwise. */
   noticeSeen: boolean;
+  /**
+   * Another project opened while Caido's scope was unset, and no scope change has been reported since. Caido may then
+   * not report a scope picked later until its page is reloaded, so the page says so.
+   */
+  scopeNote: boolean;
   view: PageView;
   /** The domain whose hosts the table shows; undefined is "All domains", the overview of every domain. */
   domain: string | undefined;
@@ -151,6 +156,7 @@ export function useRadarState(
     settingsLoadFailed: false,
     loaded: false,
     noticeSeen: true,
+    scopeNote: false,
     view: "results",
     domain: undefined,
     show: "ALL",

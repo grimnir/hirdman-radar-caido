@@ -11,7 +11,7 @@ import NoticePanel from "@/components/NoticePanel.vue";
 import ResultsTable from "@/components/ResultsTable.vue";
 import Toolbar from "@/components/Toolbar.vue";
 import type { Radar } from "@/state/radar-state";
-import { LOADING } from "@/texts";
+import { LOADING, SCOPE_RELOAD_NOTE } from "@/texts";
 import SettingsPage from "@/views/SettingsPage.vue";
 
 const { radar } = defineProps<{ radar: Radar }>();
@@ -61,6 +61,7 @@ watch(
     </div>
     <div v-else data-results class="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <NoticePanel v-if="!s.noticeSeen" :radar="radar" />
+      <p v-if="s.scopeNote" data-scope-note>{{ SCOPE_RELOAD_NOTE }}</p>
       <div class="flex items-start gap-2">
         <Toolbar :radar="radar" class="min-w-0 flex-1" />
         <ExportMenu :radar="radar" />

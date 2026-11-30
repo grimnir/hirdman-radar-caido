@@ -28,6 +28,7 @@ import {
   NOT_LOADED,
   PRIVATE_REFUSED,
   SCOPE_LABEL,
+  SCOPE_RELOAD_NOTE,
   scopeQuestion,
   siteMapNote,
   VIEW_PRIVATE,
@@ -561,6 +562,81 @@ describe("the scope follows Caido", () => {
     expect(new Set(used)).toEqual(
       new Set(["getCurrentScope", "onCurrentScopeChange"]),
     );
+  });
+
+  describe("the note after a project change", () => {
+    const PROJECT_B = "22222222-2222-4222-8222-222222222222";
+
+    async function shown(
+      fake: FakeSdk,
+    ): Promise<{ s: Setup; w: VueWrapper; restore: () => void }> {
+      const restore = fakeLayout();
+      const s = await setup([row("a.example.com")], {}, fake);
+      const w = mount(RadarPage, {
+        props: { radar: s.radar },
+        attachTo: document.body,
+        global: { plugins: [[PrimeVue, { unstyled: true, pt: Classic }]] },
+      });
+      await settle();
+      return { s, w, restore };
+    }
+    const noteOf = (w: VueWrapper) => w.find("[data-scope-note]");
+
+    it("is not shown at start, with or without a scope", async () => {
+      const fake = new FakeSdk();
+      const { w, restore } = await shown(fake);
+      expect(noteOf(w).exists()).toBe(false);
+      w.unmount();
+      restore();
+    });
+
+    it("is shown after a project change while the scope is unset, and says a reload may be needed", async () => {
+      const fake = new FakeSdk();
+      fake.scope = { id: "scope-1" };
+      const { s, w, restore } = await shown(fake);
+      fake.scope = undefined;
+      fake.changeProject(undefined);
+      fake.changeProject(PROJECT_B);
+      await settle();
+      expect(s.radar.state.scopeNote).toBe(true);
+      expect(noteOf(w).text()).toBe(SCOPE_RELOAD_NOTE);
+      expect(SCOPE_RELOAD_NOTE).not.toContain(String.fromCharCode(0x2014));
+      w.unmount();
+      restore();
+    });
+
+    it("is not shown when the project that opens has a scope", async () => {
+      const fake = new FakeSdk();
+      const { s, w, restore } = await shown(fake);
+      fake.scope = { id: "scope-9" };
+      fake.changeProject(PROJECT_B);
+      await settle();
+      expect(s.radar.state.scopeNote).toBe(false);
+      expect(noteOf(w).exists()).toBe(false);
+      w.unmount();
+      restore();
+    });
+
+    it("is hidden as soon as a scope change event arrives", async () => {
+      const fake = new FakeSdk();
+      const { w, restore } = await shown(fake);
+      fake.changeProject(PROJECT_B);
+      await settle();
+      expect(noteOf(w).exists()).toBe(true);
+      fake.changeScope("scope-2");
+      await settle();
+      expect(noteOf(w).exists()).toBe(false);
+      // An event that unsets the scope is an event too: Caido is reporting again.
+      fake.scope = undefined;
+      fake.changeProject("33333333-3333-4333-8333-333333333333");
+      await settle();
+      expect(noteOf(w).exists()).toBe(true);
+      fake.changeScope(undefined);
+      await settle();
+      expect(noteOf(w).exists()).toBe(false);
+      w.unmount();
+      restore();
+    });
   });
 
   it("the table's scope set is the one the backend reports", async () => {

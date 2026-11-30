@@ -16,11 +16,17 @@ export function followScope(radar: Radar): { stop(): void } {
   send(current());
   const handles = [
     sdk.scopes.onCurrentScopeChange((e) => {
+      // Caido reports its scope again: the note about a scope that may not arrive is no longer needed.
+      radar.state.scopeNote = false;
       send(e.scopeId);
     }),
     sdk.projects.onCurrentProjectChange((e) => {
       // Caido tells first that the old project closed, without an id: only the one that opened counts.
-      if (e.projectId !== undefined) send(current());
+      if (e.projectId === undefined) return;
+      const scope = current();
+      // After a project switch Caido (0.60) may not report a scope picked later until its page is reloaded.
+      radar.state.scopeNote = scope === undefined;
+      send(scope);
     }),
   ];
   return {
