@@ -38,7 +38,7 @@ function spy(repo: Repo): {
   const calls: Call[] = [];
   const gate: { wait?: Promise<void> | undefined } = {};
   const real = repo.saveRows.bind(repo);
-  repo.saveRows = async (projectId, rows, removed) => {
+  repo.saveRows = async (projectId, rows, removed, epoch) => {
     calls.push({
       projectId,
       hosts: rows.map((r) => r.host),
@@ -46,7 +46,7 @@ function spy(repo: Repo): {
     });
     const wait = gate.wait;
     if (wait !== undefined) await wait;
-    return real(projectId, rows, removed);
+    return real(projectId, rows, removed, epoch);
   };
   return { calls, gate };
 }
@@ -406,6 +406,132 @@ describe("save scheduler", () => {
   // not ported: theLimitsDuringAJobAreFiveMinutesAndTwoHundredRows, Caido has no job throttle (SAVE_DELAY_MS is pinned above)
   // not ported: saveNowGoesThroughTheTimerWhenItRuns, Burp's timer thread; flush runs on the caller's promise
   // not ported: closeSavesWhatIsPendingAndStopsTheTimer, Caido has no unload event; flush is what a project switch calls
+
+  // --- a failed load holds the project; a load that works lifts the hold ---
+
+  /** A saved DONE row of a.example.com, and a Repo whose first load of P1 fails once. */
+  async function heldProject(): Promise<{
+    s: Setup;
+    repo: Repo;
+    store: ResultStore;
+  }> {
+    const s = await setup();
+    const before = new ResultStore();
+    apply(before, "example.com", plainCheck("a.example.com"));
+    before.triage(["a.example.com"], () => triage("DONE", "by hand"));
+    await s.repo.saveRows(P1, before.all(), []);
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("database is locked")
+        : undefined;
+    const repo = reopen(s);
+    const { store, loadFailed } = await repo.loadProject(P1);
+    expect(loadFailed).toBe(true);
+    return { s, repo, store };
+  }
+
+  it("rows queued while the project was held are dropped once a load works", async () => {
+    const { s, repo, store } = await heldProject();
+    const saves = new SaveScheduler(repo, s.clock);
+    // A job checks the host again in the empty store of the failed load, and finds a new one.
+    saves.rowsChanged(
+      P1,
+      [
+        apply(store, "example.com", plainCheck("a.example.com", 9)),
+        apply(store, "new.net", plainCheck("a.new.net")),
+      ],
+      [],
+    );
+    await s.clock.advance(500);
+    const good = await repo.loadProject(P1);
+    expect(good.store.host("a.example.com")?.triage).toEqual(
+      triage("DONE", "by hand"),
+    );
+    await s.clock.advance(500);
+    await idle();
+    await saves.flush();
+    const saved = (await reopen(s).loadProject(P1)).store;
+    expect(saved.host("a.example.com")?.triage).toEqual(
+      triage("DONE", "by hand"),
+    );
+    expect(saved.host("a.example.com")?.work).toBe(1);
+    expect(saved.host("a.new.net")).toBeUndefined();
+    // Rows of the new store save as usual.
+    const recheck = apply(
+      good.store,
+      "example.com",
+      plainCheck("a.example.com", 9),
+    );
+    saves.rowsChanged(P1, [recheck], []);
+    await saves.flush();
+    const after = (await reopen(s).loadProject(P1)).store.host("a.example.com");
+    expect(after?.work).toBe(9);
+    expect(after?.triage).toEqual(triage("DONE", "by hand"));
+  });
+
+  it("a write that started while the project was held is refused once a load works", async () => {
+    const { s, repo, store } = await heldProject();
+    const { gate } = spy(repo);
+    const saves = new SaveScheduler(repo, s.clock);
+    let open = (): void => {};
+    gate.wait = new Promise<void>((resolve) => (open = resolve));
+    saves.rowsChanged(
+      P1,
+      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [],
+    );
+    const writing = saves.flush(P1);
+    await idle();
+    gate.wait = undefined;
+    await repo.loadProject(P1);
+    open();
+    await writing;
+    expect(
+      (await reopen(s).loadProject(P1)).store.host("a.new.net"),
+    ).toBeUndefined();
+    expect(saves.savingFails(P1)).toBe(false);
+  });
+
+  it("saving counts as failing for as long as the project is held, logged once", async () => {
+    const { s, repo, store } = await heldProject();
+    const saves = new SaveScheduler(repo, s.clock);
+    saves.rowsChanged(
+      P1,
+      [apply(store, "example.com", plainCheck("a.example.com", 9))],
+      [],
+    );
+    await saves.flush();
+    expect(saves.savingFails(P1)).toBe(true);
+    // A batch of new hosts only is written, but the held host's change is still lost.
+    saves.rowsChanged(
+      P1,
+      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [],
+    );
+    await saves.flush();
+    expect(saves.savingFails(P1)).toBe(true);
+    saves.rowsChanged(
+      P1,
+      [apply(store, "example.com", plainCheck("a.example.com", 8))],
+      [],
+    );
+    await saves.flush();
+    expect(s.logs).toEqual([
+      "Hirdman Radar: saved results could not be loaded",
+      "Hirdman Radar: results could not be saved",
+    ]);
+    const good = await repo.loadProject(P1);
+    expect(saves.savingFails(P1), "the hold is lifted").toBe(false);
+    saves.rowsChanged(
+      P1,
+      [apply(good.store, "other.org", plainCheck("x.other.org"))],
+      [],
+    );
+    await saves.flush();
+    expect(s.logs.slice(2)).toEqual(["Hirdman Radar: results are saved again"]);
+    expect(saves.savingFails(P1)).toBe(false);
+  });
 
   it("a failure of one project does not hold back another", async () => {
     const s = await setup();

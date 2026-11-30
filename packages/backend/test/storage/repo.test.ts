@@ -18,7 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { TestClock } from "../../../core/test/fakes/test-clock";
-import { type FindingRecord, Repo } from "../../src/storage/repo";
+import { type FindingRecord, Repo, StaleBatch } from "../../src/storage/repo";
 import { RETRY_MS, SaveScheduler } from "../../src/storage/save-scheduler";
 import { migrate } from "../../src/storage/schema";
 import { NodeDb, NodePool } from "../fakes/node-db";
@@ -854,6 +854,39 @@ describe("repo", () => {
       triage("DONE", "Checked by hand."),
     );
     expect(again.card("example.com")).toEqual(other);
+  });
+
+  it("a load that lifts a hold reads after the write that runs, and a later stale write is refused", async () => {
+    const s = await setup();
+    const before = new ResultStore();
+    apply(before, "example.com", plainCheck("a.example.com"));
+    await s.repo.saveRows(P1, before.all(), []);
+    let failures = 1;
+    s.db.failReadWhen = (sql) =>
+      sql.includes("row_json") && failures-- > 0
+        ? new Error("database is locked")
+        : undefined;
+    const repo = reopen(s);
+    const held = await repo.loadProject(P1);
+    expect(held.loadFailed).toBe(true);
+    const epoch = repo.holdEpoch(P1);
+    const row = apply(held.store, "new.net", plainCheck("a.new.net"));
+    const first = repo.saveRows(P1, [row], [], epoch);
+    const loading = repo.loadProject(P1);
+    const late = repo.saveRows(P1, [row], ["a.example.com"], epoch);
+    await first;
+    const good = await loading;
+    expect(
+      good.store.host("a.new.net"),
+      "the write that ran first",
+    ).toBeDefined();
+    await expect(late).rejects.toThrow(StaleBatch);
+    expect(repo.isHeld(P1)).toBe(false);
+    expect(repo.holdEpoch(P1)).toBe(epoch + 1);
+    expect(
+      (await reopen(s).loadProject(P1)).store.host("a.example.com"),
+      "the stale removal is not written",
+    ).toBeDefined();
   });
 
   it("a held project writes a new host once, however often it is flushed", async () => {

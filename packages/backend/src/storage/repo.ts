@@ -103,6 +103,16 @@ export class HeldBack extends Error {
   }
 }
 
+/** saveRows wrote nothing: the rows were queued under a hold that a working load has lifted since. */
+export class StaleBatch extends Error {
+  constructor() {
+    super(
+      "rows queued while the saved results could not be loaded are dropped",
+    );
+    this.name = "StaleBatch";
+  }
+}
+
 /** What a failed load leaves untouched: the hosts and domains saved then, or everything of the project. */
 type Hold =
   | {
@@ -296,6 +306,8 @@ export class Repo {
   private readonly clock: Clock;
   /** Projects whose load failed, with what they held then; see saveRows. */
   private readonly held = new Map<string, Hold>();
+  /** How many holds of each project a working load lifted. */
+  private readonly lifted = new Map<string, number>();
   /** The last write; the next one starts when it has settled, whatever its outcome. */
   // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
   private tail: Promise<unknown> = Promise.resolve();
@@ -350,9 +362,16 @@ export class Repo {
     projectId: string,
   ): Promise<{ store: ResultStore; loadFailed: boolean }> {
     try {
-      const store = await this.readProject(projectId);
-      // A load that works ends the hold of an earlier failed one: the caller now uses this store, not the empty one.
-      this.held.delete(projectId);
+      // In turn with the writes: one that started before is in the store read, one after sees the hold lifted.
+      const store = await this.serial(async () => {
+        const read = await this.readProject(projectId);
+        // A load that works ends the hold of an earlier failed one: the caller now uses this store, not the empty
+        // one, and what was queued from the empty one is stale.
+        if (this.held.delete(projectId)) {
+          this.lifted.set(projectId, this.holdEpoch(projectId) + 1);
+        }
+        return read;
+      });
       return { store, loadFailed: false };
     } catch (e) {
       this.log(LOAD_FAILED, e);
@@ -453,24 +472,56 @@ export class Repo {
    *
    * A domain left without hosts loses its card, history and saved scan in the same transaction, as Burp dropped the
    * domain's block. After a failed load of the project, a host or domain that was saved then is never written; the rest
-   * is, and the call then rejects with HeldBack, which names the hosts held back.
+   * is, and the call then rejects with HeldBack, which names the hosts held back. Given an `epoch` (holdEpoch when the
+   * rows were queued) that is no longer current, nothing is written and the call rejects with StaleBatch.
    */
   async saveRows(
     projectId: string,
     rows: readonly HostResult[],
     removed: readonly string[],
+    epoch?: number,
   ): Promise<void> {
     if (rows.length === 0 && removed.length === 0) return;
-    const hold = this.held.get(projectId);
-    const free = (host: string): boolean =>
-      hold === undefined || (hold !== "all" && !hold.hosts.has(host));
-    const writeRows = rows.filter((r) => free(r.host));
-    const writeRemoved = removed.filter(free);
-    const refused =
-      rows.length - writeRows.length + removed.length - writeRemoved.length;
+    // Decided when the write's turn comes, so a hold set or lifted meanwhile counts.
+    await this.serial(async () => {
+      if (epoch !== undefined && epoch !== this.holdEpoch(projectId)) {
+        throw new StaleBatch();
+      }
+      const hold = this.held.get(projectId);
+      const free = (host: string): boolean =>
+        hold === undefined || (hold !== "all" && !hold.hosts.has(host));
+      const writeRows = rows.filter((r) => free(r.host));
+      const writeRemoved = removed.filter(free);
+      await runInTransaction(
+        this.db,
+        this.rowStatements(
+          projectId,
+          writeRows,
+          writeRemoved,
+          hold === undefined,
+        ),
+      );
+      if (
+        writeRows.length < rows.length ||
+        writeRemoved.length < removed.length
+      ) {
+        throw new HeldBack([
+          ...rows.filter((r) => !free(r.host)).map((r) => r.host),
+          ...removed.filter((h) => !free(h)),
+        ]);
+      }
+    });
+  }
+
+  private rowStatements(
+    projectId: string,
+    rows: readonly HostResult[],
+    removed: readonly string[],
+    cleanUp: boolean,
+  ): string[] {
     const p = sqlLiteral(projectId);
     // A domain that gets a row in this batch keeps its card whatever else happens to its hosts.
-    const kept = [...new Set(writeRows.map((r) => r.domain))].map(sqlLiteral);
+    const kept = [...new Set(rows.map((r) => r.domain))].map(sqlLiteral);
     const keptClause =
       kept.length === 0 ? "" : ` AND domain NOT IN (${kept.join(", ")})`;
     /** Drops the domain of `host` (its old domain, when it moves to `next`) when no other host is left in it. */
@@ -478,17 +529,16 @@ export class Repo {
       `DELETE FROM domains WHERE project_id = ${p} AND domain = (SELECT domain FROM hosts WHERE project_id = ${p} ` +
       `AND host = ${host}${next === undefined ? "" : ` AND domain IS NOT ${next}`})${keptClause} AND NOT EXISTS ` +
       `(SELECT 1 FROM hosts h WHERE h.project_id = ${p} AND h.domain = domains.domain AND h.host <> ${host})`;
-    // While the project is held, no domain row is dropped: one may hold what the failed load did not read.
-    const cleanUp = hold === undefined;
+    // While the project is held (no cleanUp), no domain row is dropped: one may hold what the failed load did not read.
     const statements: string[] = [];
-    for (const raw of writeRemoved) {
+    for (const raw of removed) {
       const host = sqlLiteral(raw);
       if (cleanUp) statements.push(lastOfDomain(host, undefined));
       statements.push(
         `DELETE FROM hosts WHERE project_id = ${p} AND host = ${host}`,
       );
     }
-    for (const r of writeRows) {
+    for (const r of rows) {
       const host = sqlLiteral(r.host);
       const domain = sqlLiteral(r.domain);
       if (cleanUp) statements.push(lastOfDomain(host, domain));
@@ -498,13 +548,20 @@ export class Repo {
           "ON CONFLICT (project_id, host) DO UPDATE SET domain = excluded.domain, row_json = excluded.row_json",
       );
     }
-    await this.serial(() => runInTransaction(this.db, statements));
-    if (refused > 0) {
-      throw new HeldBack([
-        ...rows.filter((r) => !free(r.host)).map((r) => r.host),
-        ...removed.filter((h) => !free(h)),
-      ]);
-    }
+    return statements;
+  }
+
+  /** Whether a failed load holds the project: see saveRows. */
+  isHeld(projectId: string): boolean {
+    return this.held.has(projectId);
+  }
+
+  /**
+   * Counts the holds of the project that a working load lifted. A writer stamps what it queues with it: rows queued from
+   * the empty store of a failed load are stale once a load works, and saveRows refuses them.
+   */
+  holdEpoch(projectId: string): number {
+    return this.lifted.get(projectId) ?? 0;
   }
 
   /**

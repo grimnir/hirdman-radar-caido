@@ -139,6 +139,12 @@ describe("project state", () => {
     expect(heard).toEqual([false]);
     s.db.failWhen = undefined;
     expect(await states.load(P1), "the saved switch is still on").toBe(true);
+    expect(heard, "the page hears it is Private again").toEqual([false, true]);
+    expect(await states.load(P1)).toBe(true);
+    expect(heard, "a load that changes nothing is not heard").toEqual([
+      false,
+      true,
+    ]);
   });
 
   it("a listener that throws does not stop the others and goes to the log", async () => {

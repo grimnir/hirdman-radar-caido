@@ -40,8 +40,11 @@ export class ProjectSwitch {
     ) {
       return this.isPrivate(projectId);
     }
+    const last = this.heard.get(projectId);
     this.known.set(projectId, value);
     this.heard.set(projectId, value);
+    // Listeners that heard another value (a save that failed, say) learn what the database holds.
+    if (last !== undefined && last !== value) this.announce(projectId, value);
     return value;
   }
 
