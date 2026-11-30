@@ -500,6 +500,42 @@ describe("repo", () => {
     expect(await s.repo.findings.requestIds(P1, "c.example.com")).toEqual([]);
   });
 
+  it("a SQL NULL that Caido hands back as an empty text reads as no value, without a log line", async () => {
+    const s = await setup(new NodeDb({ nullAsEmpty: true }));
+    await s.repo.findings.put({
+      projectId: P1,
+      host: "a.example.com",
+      kind: "stealer_logs",
+      state: "created",
+      findingId: "5",
+      requestId: "7",
+    });
+    await s.repo.findings.put({
+      projectId: P1,
+      host: "b.example.com",
+      kind: "stealer_logs",
+      state: "pending",
+      payload: plannedFinding("b.example.com", "stealer_logs"),
+    });
+    expect(
+      await s.repo.findings.get(P1, "a.example.com", "stealer_logs"),
+    ).toEqual({
+      projectId: P1,
+      host: "a.example.com",
+      kind: "stealer_logs",
+      state: "created",
+      findingId: "5",
+      requestId: "7",
+    });
+    const pending = await s.repo.findings.pending(P1);
+    expect(pending.map((r) => [r.host, r.findingId, r.requestId])).toEqual([
+      ["b.example.com", undefined, undefined],
+    ]);
+    await s.repo.saveDomain(P1, "example.com", CARD);
+    expect(await s.repo.savedScan(P1, "example.com")).toBeUndefined();
+    expect(s.logs).toEqual([]);
+  });
+
   it("a finding payload that cannot be read loads without it and is logged", async () => {
     const s = await setup();
     s.db.sync.exec(

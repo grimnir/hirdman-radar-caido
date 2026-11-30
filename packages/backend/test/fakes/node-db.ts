@@ -26,6 +26,8 @@ interface NodeDbOptions {
   readonly path?: string;
   /** Throws this error from every exec or run whose SQL makes it return one: a disk that is full, a locked file. */
   readonly failWhen?: (sql: string) => Error | undefined;
+  /** Hands a SQL NULL back as an empty text, as Caido 0.60's sdk.meta.db does (Task 29a, live). */
+  readonly nullAsEmpty?: boolean;
 }
 
 /** Makes a read whose SQL makes it return an error throw it, as a busy or broken database would. */
@@ -43,10 +45,19 @@ export class NodeDb implements Db {
   failReadWhen: FailRead | undefined;
   /** How many all and get calls ran. */
   reads = 0;
+  private readonly nullAsEmpty: boolean;
 
   constructor(options: NodeDbOptions = {}) {
     this.sync = new DatabaseSync(options.path ?? ":memory:");
     this.failWhen = options.failWhen;
+    this.nullAsEmpty = options.nullAsEmpty === true;
+  }
+
+  private shaped<T extends object>(row: T): T {
+    if (!this.nullAsEmpty) return row;
+    return Object.fromEntries(
+      Object.entries(row).map(([k, v]) => [k, v === null ? "" : v]),
+    ) as T;
   }
 
   private fail(sql: string): void {
@@ -84,12 +95,13 @@ export class NodeDb implements Db {
       all: async <T extends object>(...p: unknown[]) => {
         await Promise.resolve();
         this.read(sql);
-        return st.all(...bindable(p)) as T[];
+        return (st.all(...bindable(p)) as T[]).map((r) => this.shaped(r));
       },
       get: async <T extends object>(...p: unknown[]) => {
         await Promise.resolve();
         this.read(sql);
-        return st.get(...bindable(p)) as T | undefined;
+        const r = st.get(...bindable(p)) as T | undefined;
+        return r === undefined ? undefined : this.shaped(r);
       },
     };
   }

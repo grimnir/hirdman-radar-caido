@@ -153,8 +153,12 @@ function isOne(v: unknown): boolean {
   return v === 1 || v === 1n;
 }
 
+/**
+ * A text column's value. Caido's database hands a SQL NULL back as an empty text (seen live, Caido 0.60), and no column
+ * the plugin reads holds an empty text on purpose, so an empty one counts as no value.
+ */
 function text(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
+  return typeof v === "string" && v !== "" ? v : undefined;
 }
 
 function parse(json: string): unknown {
