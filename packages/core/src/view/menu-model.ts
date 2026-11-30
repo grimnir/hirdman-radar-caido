@@ -54,12 +54,16 @@ export const ROW_MENU: readonly RowMenuItem[] = [
   { id: "check", label: "Check selected hosts", group: 0 },
   { id: "check-top", label: importantText(0), group: 0 },
   { id: "check-again", label: "Check again", group: 0 },
+  { id: "recheck-failed", label: "Re-check failed", group: 0 },
+  // Java's "Add selected to scope" is left out: the plugin never changes Caido's scope (hard rule).
+  // Java's "Add selected to site map" is left out: Caido has no add-to-Sitemap (design 2).
   { id: "send-login-to-replay", label: "Send login page to Replay", group: 1 },
   {
     id: "create-findings",
     label: "Create findings for selected hosts",
     group: 1,
   },
+  { id: "copy-hosts", label: "Copy hosts", group: 2 },
   { id: "copy-csv", label: "Copy as CSV", group: 2 },
   { id: "copy-report", label: "Copy for report", group: 2 },
   { id: "copy-urls", label: "Copy as URLs", group: 2 },

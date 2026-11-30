@@ -67,8 +67,10 @@ describe("menu model", () => {
       "Check selected hosts",
       "Check the most important",
       "Check again",
+      "Re-check failed",
       "Send login page to Replay",
       "Create findings for selected hosts",
+      "Copy hosts",
       "Copy as CSV",
       "Copy for report",
       "Copy as URLs",
@@ -79,7 +81,7 @@ describe("menu model", () => {
     expect(new Set(ROW_MENU.map((i) => i.id)).size).toBe(ROW_MENU.length);
     // Java's separators: check items, Replay and Create, copy items, triage items, Remove.
     expect(ROW_MENU.map((i) => i.group)).toEqual([
-      0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4,
+      0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 4,
     ]);
   });
 });
