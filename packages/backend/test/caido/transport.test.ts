@@ -488,10 +488,12 @@ describe("send transport", () => {
     );
   });
 
-  it("a gzip answer is inflated", async () => {
-    // Input differs from Java's gzip bytes: Caido's send inflates gzip itself, drops Content-Encoding and sets
-    // Content-Length (spike 1). Java's input itself goes through fetch in "a gzip answer is read and the headers
-    // are the server's".
+  // not ported: aGzipAnswerIsInflated, aGzipBombIsTooLarge (the gzip part): Caido inflates, the transport does not.
+  // The two tests below keep what is left of them with Caido's inputs.
+
+  it("an answer Caido inflated is read as plain text", async () => {
+    // Caido's send inflates gzip itself, drops Content-Encoding and sets Content-Length (spike 1). Java's gzip
+    // bytes themselves go through fetch in "a gzip answer is read and the headers are the server's".
     const s = sendSetup();
     const body = enc('{"name":"Яндекс Почта"}');
     s.requests.answer({
@@ -504,17 +506,33 @@ describe("send transport", () => {
     );
   });
 
-  it("a gzip bomb is too large and an unknown encoding is unreadable", async () => {
-    // Input differs: Caido hands the bomb over inflated (spike 1), so the bytes over the cap are the inflated ones.
+  it("a body over the cap is too large", async () => {
+    // Caido hands a bomb over inflated (spike 1), so the bytes over the cap are the inflated ones.
     const s = sendSetup();
     s.requests.answer({ body: new Uint8Array(MAX_BODY + 1), sent: {} });
     await failsWith(s.transport.send(req()), "too-large");
+  });
+
+  it("an unknown encoding is unreadable", async () => {
+    // The second half of Java's aGzipBombIsTooLargeAndAnUnknownEncodingIsUnreadable, with its inputs.
+    const s = sendSetup();
     s.requests.answer({
       headers: { "Content-Encoding": ["br"] },
       body: "x",
       sent: {},
     });
     await failsWith(s.transport.send(req()), "unreadable");
+  });
+
+  it("a failure that is not a TransportError escapes as it is", async () => {
+    // A bug in the reader or in Caido's API must not look like an unreachable server that is retried.
+    const bug = new TypeError("getCode is not a function");
+    const s = sendSetup();
+    s.requests.unreadableResponse(bug, { Host: ["scan.hirdman.pro"] });
+    await expect(s.transport.send(req())).rejects.toBe(bug);
+    const sent = { Host: ["scan.hirdman.pro"], Cookie: ["session=abc"] };
+    s.requests.unreadableResponse(bug, sent);
+    await expect(s.transport.send(req())).rejects.toBe(bug);
   });
 
   it("an answer Caido already inflated has no encoding header and is plain", async () => {
@@ -1170,8 +1188,10 @@ describe("repeated failure log", () => {
   // not ported: whileItLastsOneLineEveryTenMinutes, aRecoveryIsOneLineAndTheNextFailureStartsAfresh: the repeat and
   //   the recovery line need a clock and a success signal; the save scheduler has them and tests them (Task 16).
 
-  it("the first failure is logged with its stack", () => {
-    // Input differs: this log takes text only (the brief's signature), so there is no cause and no stack to keep.
+  // not ported: the stack part of theFirstFailureIsLoggedWithItsStack: the log takes text only, so there is no
+  //   cause and no stack to keep.
+
+  it("the first failure is logged", () => {
     const lines: string[] = [];
     const log = repeatedFailureLog((s) => lines.push(s));
     log("save", "Hirdman Radar: results could not be saved");

@@ -76,6 +76,21 @@ export class FakeRequests {
     return this;
   }
 
+  /** The next send resolves with a response whose reading throws `e`, as a bug in Caido's API or the reader would. */
+  unreadableResponse(e: unknown, sent?: Record<string, string[]>): this {
+    this.script.push((spec) =>
+      Promise.resolve({
+        request: { getHeaders: () => sent ?? sentByDefault(spec) },
+        response: {
+          getHeaders: () => {
+            throw e;
+          },
+        },
+      } as unknown as RequestSendPayload),
+    );
+    return this;
+  }
+
   /** The next send never settles, as when the server never answers and Caido never gives up. */
   hang(): this {
     this.script.push(() => new Promise<RequestSendPayload>(() => {}));

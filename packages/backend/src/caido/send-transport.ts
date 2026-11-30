@@ -81,10 +81,11 @@ export function sendTransport(sdk: SendSdk, clock: Clock): LeafTransport {
           ? answer
           : { ...answer, sentHeaderNames };
       } catch (e) {
-        const failure = e instanceof TransportError ? e : noResponse(host, e);
-        throw sentHeaderNames === undefined
-          ? failure
-          : withSentHeaders(failure, sentHeaderNames);
+        // Only a failure of the answer carries what was sent; a bug in the reader surfaces as itself.
+        if (!(e instanceof TransportError) || sentHeaderNames === undefined) {
+          throw e;
+        }
+        throw withSentHeaders(e, sentHeaderNames);
       }
     },
   };
