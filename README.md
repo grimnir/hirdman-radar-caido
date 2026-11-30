@@ -327,6 +327,8 @@ plugin, including on paid engagements. You can pass copies on together with the
 license text and the `Required Notice` line. You cannot use the plugin's code to
 make a product that competes with it or with HIRDMAN products built on it. This
 is a short summary; the full text in [LICENSE](LICENSE) is what applies.
+LICENSE also gives Caido Labs permission to build the plugin and distribute it
+through the Caido plugin store.
 
 The package bundles PrimeVue and Caido's PrimeVue theme under the MIT licence,
 see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
