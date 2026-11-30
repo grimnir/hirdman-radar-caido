@@ -15,7 +15,8 @@ const config: RawConfigurationOrFn = {
       project: ["src/**/*.ts"],
     },
     "packages/backend": {
-      entry: ["src/index.ts", "test/**/*.test.ts"],
+      // The caido-* fakes are reached through the vitest alias for Caido's runtime modules.
+      entry: ["src/index.ts", "test/**/*.test.ts", "test/fakes/caido-*.ts"],
       project: ["src/**/*.ts", "test/**/*.ts"],
       ignoreDependencies: ["caido"],
     },

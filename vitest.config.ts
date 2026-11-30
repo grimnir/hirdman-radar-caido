@@ -8,6 +8,25 @@ export default defineConfig({
     projects: [
       { test: { name: "core", root: "packages/core", environment: "node" } },
       {
+        // Caido's runtime modules do not exist in Node: the tests use small stand-ins.
+        resolve: {
+          alias: [
+            {
+              find: /^caido:http$/,
+              replacement: path.resolve(
+                __dirname,
+                "packages/backend/test/fakes/caido-http.ts",
+              ),
+            },
+            {
+              find: /^caido:utils$/,
+              replacement: path.resolve(
+                __dirname,
+                "packages/backend/test/fakes/caido-utils.ts",
+              ),
+            },
+          ],
+        },
         test: {
           name: "backend",
           root: "packages/backend",

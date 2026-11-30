@@ -74,6 +74,23 @@ describe("readBody", () => {
     }
   });
 
+  it("a body is read where the runtime has no TextDecoder", () => {
+    // Caido's runtime declares none; readBody must not need it.
+    const saved = globalThis.TextDecoder;
+    const bytes = enc(name);
+    try {
+      // @ts-expect-error -- removed on purpose for the test
+      delete globalThis.TextDecoder;
+      expect(readBody(bytes, undefined)).toBe(name);
+      expect(
+        failure(() => readBody(Uint8Array.of(0xed, 0xa0, 0x80), undefined))
+          .failure,
+      ).toBe("unreadable");
+    } finally {
+      globalThis.TextDecoder = saved;
+    }
+  });
+
   it("the bytes are not changed by the reader", () => {
     const bytes = Uint8Array.of(0x7b, 0x7d);
     readBody(bytes, undefined);

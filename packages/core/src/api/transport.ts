@@ -1,4 +1,5 @@
 import type { Reply } from "./reply";
+import { decodeUtf8 } from "./utf8";
 
 /** The largest answer read; a larger one is refused before it is turned into text. */
 export const MAX_BODY = 8 * 1024 * 1024;
@@ -59,9 +60,7 @@ export function readBody(
     throw new TransportError("too-large", TOO_LARGE_MESSAGE);
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    return decodeUtf8(bytes);
   } catch {
     throw new TransportError("unreadable", "answer is not valid UTF-8 text");
   }
