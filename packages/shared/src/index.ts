@@ -1,14 +1,32 @@
 import type { DefinePluginPackageSpec } from "@caido/sdk-shared";
 
-import type { API } from "./api";
-import type { Events } from "./events";
+import type { RadarApi } from "./api";
+import type { RadarEvents } from "./events";
 
-export { type Result, ok, err } from "./result";
-export type { API } from "./api";
-export type { Events } from "./events";
+export type { RadarApi } from "./api";
+export type {
+  CopyKind,
+  DomainDto,
+  ExportKind,
+  HostFactsDto,
+  ImportResult,
+  JobDto,
+  JobsDto,
+  LoginExchange,
+  MetaDto,
+  PendingDto,
+  PendingProject,
+  ProjectDto,
+  RowDto,
+  RowsDelta,
+  Snapshot,
+} from "./dto";
+export type { RadarEvents } from "./events";
 
 export type Spec = DefinePluginPackageSpec<{
   manifestId: "hirdman-radar";
-  api: API;
-  events: Events;
+  api: RadarApi;
+  events: {
+    [K in keyof RadarEvents]: (payload: RadarEvents[K]) => void;
+  };
 }>;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   breachSource,
+  DEFAULT_OPTIONS,
   diagnostics,
   type DiagnosticsFacts,
   exportCsv,
@@ -9,29 +10,38 @@ import {
   hostResult,
   isDefaultServer,
   markdownSummary,
+  type Options,
   reportBlock,
 } from "../../src/index";
 
 // Ported from DiagnosticsTest (the text part). Burp's version, build, edition and BApp/jar source have no Caido counterpart
-// and the Java line is the OS line now; "Verify TLS" is dropped, as a Caido plugin sends its requests through Caido.
+// and the Java line is the OS line now. Verify TLS became "Direct connection" (directTls), and "Add subdomains to the
+// site map" is gone with its setting: Caido cannot add subdomains to its Sitemap.
 // not ported: burpIsReadFromMontoyaWithoutTheFilePath (reads the Montoya API, Burp plumbing).
 
 const DEFAULT_SERVER = "https://scan.example.com/";
+
+/** Java's options(url): the settings DiagnosticsTest uses, on the given Server URL. */
+function options(url: string): Options {
+  return {
+    ...DEFAULT_OPTIONS,
+    serverUrl: url,
+    autoFindings: true,
+    includeOutOfScope: false,
+    lowest: "HIGH",
+    watchTraffic: true,
+    recheckNotChecked: true,
+    attempts: 3,
+    alwaysRescan: true,
+  };
+}
 
 function facts(over: Partial<DiagnosticsFacts> = {}): DiagnosticsFacts {
   return {
     caidoVersion: "0.52.0",
     pluginVersion: "0.3.0",
     os: "macOS 15.1",
-    serverIsDefault: true,
-    createFindingsAutomatically: true,
-    includeOutOfScope: false,
-    lowestSeverity: "HIGH",
-    addToSitemap: false,
-    watchTraffic: true,
-    recheckNotChecked: true,
-    attempts: 3,
-    alwaysRescan: true,
+    options: options(DEFAULT_OPTIONS.serverUrl),
     privateProject: false,
     rows: 120,
     jobs: 3,
@@ -48,10 +58,10 @@ describe("diagnostics", () => {
     expect(text).toContain("Caido: 0.52.0");
     expect(text).toContain("OS: macOS 15.1");
     expect(text).toContain("Server URL: default");
+    expect(text).toContain("Direct connection: off");
     expect(text).toContain("Create findings automatically: on");
     expect(text).toContain("Include out-of-scope hosts: off");
     expect(text).toContain("Lowest severity: High");
-    expect(text).toContain("Add subdomains to the Sitemap: off");
     expect(text).toContain("Check new hosts from traffic: on");
     expect(text).toContain("Re-check hosts that could not be checked: on");
     expect(text).toContain("Attempts: 3");
@@ -60,6 +70,34 @@ describe("diagnostics", () => {
     expect(text).toContain("Results: 120 rows, 3 jobs");
     expect(text).toContain("Orphan projects: 2");
     expect(text.endsWith("\n")).toBe(true);
+    expect(
+      diagnostics(facts({ options: { ...options("x"), directTls: true } })),
+    ).toContain("Direct connection: on");
+    expect(text).not.toContain("Sitemap");
+  });
+
+  it("the lines come in Burp's order", () => {
+    expect(diagnostics(facts())).toBe(
+      [
+        "Hirdman Radar diagnostics",
+        "Plugin: 0.3.0",
+        "Caido: 0.52.0",
+        "OS: macOS 15.1",
+        "Server URL: default",
+        "Direct connection: off",
+        "Create findings automatically: on",
+        "Include out-of-scope hosts: off",
+        "Lowest severity: High",
+        "Check new hosts from traffic: on",
+        "Re-check hosts that could not be checked: on",
+        "Attempts: 3",
+        "Always rescan: on",
+        "Private project: off",
+        "Results: 120 rows, 3 jobs",
+        "Orphan projects: 2",
+        "",
+      ].join("\n"),
+    );
   });
 
   it("aServerOtherThanTheDefaultIsOnlyCalledCustom", () => {
@@ -69,25 +107,30 @@ describe("diagnostics", () => {
       "not a url",
       "",
     ]) {
-      expect(isDefaultServer(url, DEFAULT_SERVER), url).toBe(false);
-      expect(diagnostics(facts({ serverIsDefault: false }))).toContain(
+      expect(diagnostics(facts({ options: options(url) })), url).toContain(
         "Server URL: custom",
       );
     }
+    expect(
+      diagnostics(facts({ options: options("https://scan.hirdman.pro/") })),
+    ).toContain("Server URL: default");
     expect(isDefaultServer("https://scan.example.com", DEFAULT_SERVER)).toBe(
       true,
     );
     expect(isDefaultServer(" HTTPS://scan.example.com/ ", DEFAULT_SERVER)).toBe(
       true,
     );
+    expect(isDefaultServer("not a url", DEFAULT_SERVER)).toBe(false);
   });
 
   it("theBlockHoldsNoDomainsHostsPathsUsersOrKeys", () => {
+    const url =
+      "https://secret-radar.client-internal.example:8443/api/v1?key=KEY-123456";
     const text = diagnostics(
-      facts({ serverIsDefault: false, rows: 5, jobs: 2 }),
+      facts({ options: options(url), rows: 5, jobs: 2 }),
     );
     for (const value of [
-      "https://secret-radar.client-internal.example:8443/api/v1?key=KEY-123456",
+      url,
       "secret-radar",
       "client-internal",
       "8443",
@@ -116,7 +159,7 @@ describe("diagnostics", () => {
     const text = diagnostics(
       facts({
         rows: [row].length,
-        serverIsDefault: isDefaultServer(server, DEFAULT_SERVER),
+        options: options(server),
       }),
     );
     expect(text).not.toContain("example.com");

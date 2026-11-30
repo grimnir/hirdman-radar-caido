@@ -1,4 +1,17 @@
-// Events the backend can emit to the frontend.
-// Add entries as `"event:name": (payload: Payload) => void;` and emit them
-// from the backend with `sdk.api.send("event:name", payload)`.
-export type Events = Record<string, never>;
+import type {
+  JobsDto,
+  MetaDto,
+  PendingDto,
+  ProjectDto,
+  RowsDelta,
+} from "./dto";
+
+/** The events the backend sends the page, by name, with what each carries. */
+export type RadarEvents = {
+  /** At most one per project every 250 ms. */
+  "radar:rows": RowsDelta;
+  "radar:jobs": JobsDto;
+  "radar:meta": MetaDto;
+  "radar:project": ProjectDto;
+  "radar:pending": PendingDto;
+};

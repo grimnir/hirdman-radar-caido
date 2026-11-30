@@ -6,6 +6,7 @@ import { oneLine } from "../api/text";
 import { EXPORT_NOTE } from "../export/export";
 import type { MetaGate } from "../jobs/meta-gate";
 import { cannotReach, namesSettings } from "../jobs/status-text";
+import { DEFAULT_OPTIONS } from "../options";
 
 import { limitsLine } from "./limits-text";
 import type { ViewLink } from "./view-link";
@@ -14,7 +15,8 @@ import type { ViewLink } from "./view-link";
 export const SETTLE_MS = 1000;
 /** A refresh after a finished job waits at least this long after the last question, so jobs do not crowd /meta. */
 export const REFRESH_GAP_MS = 10_000;
-export const DEFAULT_HOST = "scan.hirdman.pro";
+/** The default Server URL's host, which the server line does not name. */
+export const DEFAULT_HOST = parseServerUrl(DEFAULT_OPTIONS.serverUrl).host;
 const PARTIAL = "Partial check, about a third of a full HIRDMAN review.";
 
 /** The server line under the results table; `links` holds the "Open settings" link of a line that sends the user there. */

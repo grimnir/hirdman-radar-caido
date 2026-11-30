@@ -21,7 +21,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@caido/sdk-shared": "0.2.2"
+    "@caido/sdk-shared": "0.2.2",
+    "core": "workspace:*"
   },
   "devDependencies": {
     "tsdown": "0.22.3"

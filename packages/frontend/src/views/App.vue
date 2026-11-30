@@ -10,13 +10,12 @@ const sdk = useSDK();
 
 const myVar = ref("Hello World");
 
-// Call the backend to generate a random string
+// Ask the backend for its diagnostics; it answers "not wired" until the backend is wired.
 const onGenerateClick = async () => {
-  const result = await sdk.backend.generateRandomString(10);
-  if (result.kind === "Ok") {
-    myVar.value = result.value;
-  } else {
-    sdk.window.showToast(result.error, { variant: "error" });
+  try {
+    myVar.value = await sdk.backend.diagnostics();
+  } catch (e) {
+    sdk.window.showToast(String(e), { variant: "error" });
   }
 };
 </script>
@@ -24,7 +23,7 @@ const onGenerateClick = async () => {
 <template>
   <div class="h-full flex justify-center items-center">
     <div class="flex flex-col gap-1">
-      <Button label="Generate random string" @click="onGenerateClick" />
+      <Button label="Diagnostics" @click="onGenerateClick" />
       <InputText :model-value="myVar" readonly />
     </div>
   </div>

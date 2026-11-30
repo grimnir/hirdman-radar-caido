@@ -1,4 +1,8 @@
 {
   "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    // The types come from core, whose sources use timers and AbortController: the DOM lib declares them.
+    "lib": ["DOM", "ESNext"]
+  },
   "include": ["./src/**/*.ts"]
 }

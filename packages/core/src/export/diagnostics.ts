@@ -1,29 +1,23 @@
 import { parseServerUrl } from "../api/connection";
 import { oneLine } from "../api/text";
-import { type Risk, riskLabel } from "../model/risk";
+import { riskLabel } from "../model/risk";
+import { DEFAULT_OPTIONS, type Options } from "../options";
 
 /**
- * What the diagnostics block needs; plain values, so the text is built without Caido. Versions, the OS, the setting flags and
+ * What the diagnostics block needs; plain values, so the text is built without Caido. Versions, the OS, the settings and
  * counts only: never a domain, host, file path, user name, key or project name, and the Server URL only as default or
- * custom (`serverIsDefault`, from `isDefaultServer`).
+ * custom, as Burp did.
  *
  * Burp's own facts (its build number, its edition and whether the extension came from the BApp Store or a jar) have no Caido
- * counterpart: Caido installs plugins from its store, so those lines are gone. "Verify TLS" is gone too: the plugin sends its
- * requests through Caido and has no such setting. The Java line is the OS line.
+ * counterpart: Caido installs plugins from its store, so those lines are gone. Burp's "Verify TLS" line is the
+ * "Direct connection" line, the setting that replaced it, and "Add subdomains to the site map" is gone with its setting.
+ * The Java line is the OS line.
  */
 export interface DiagnosticsFacts {
   readonly caidoVersion: string;
   readonly pluginVersion: string;
   readonly os: string;
-  readonly serverIsDefault: boolean;
-  readonly createFindingsAutomatically: boolean;
-  readonly includeOutOfScope: boolean;
-  readonly lowestSeverity: Risk;
-  readonly addToSitemap: boolean;
-  readonly watchTraffic: boolean;
-  readonly recheckNotChecked: boolean;
-  readonly attempts: number;
-  readonly alwaysRescan: boolean;
+  readonly options: Options;
   readonly privateProject: boolean;
   readonly rows: number;
   readonly jobs: number;
@@ -51,20 +45,21 @@ export function isDefaultServer(
 
 /** The block "Copy diagnostics" puts on the clipboard for a problem report. */
 export function diagnostics(f: DiagnosticsFacts): string {
+  const o = f.options;
   return `${[
     "Hirdman Radar diagnostics",
     `Plugin: ${oneLine(f.pluginVersion)}`,
     `Caido: ${oneLine(f.caidoVersion)}`,
     `OS: ${oneLine(f.os)}`,
-    `Server URL: ${f.serverIsDefault ? "default" : "custom"}`,
-    `Create findings automatically: ${flag(f.createFindingsAutomatically)}`,
-    `Include out-of-scope hosts: ${flag(f.includeOutOfScope)}`,
-    `Lowest severity: ${riskLabel(f.lowestSeverity)}`,
-    `Add subdomains to the Sitemap: ${flag(f.addToSitemap)}`,
-    `Check new hosts from traffic: ${flag(f.watchTraffic)}`,
-    `Re-check hosts that could not be checked: ${flag(f.recheckNotChecked)}`,
-    `Attempts: ${f.attempts}`,
-    `Always rescan: ${flag(f.alwaysRescan)}`,
+    `Server URL: ${isDefaultServer(o.serverUrl, DEFAULT_OPTIONS.serverUrl) ? "default" : "custom"}`,
+    `Direct connection: ${flag(o.directTls)}`,
+    `Create findings automatically: ${flag(o.autoFindings)}`,
+    `Include out-of-scope hosts: ${flag(o.includeOutOfScope)}`,
+    `Lowest severity: ${riskLabel(o.lowest)}`,
+    `Check new hosts from traffic: ${flag(o.watchTraffic)}`,
+    `Re-check hosts that could not be checked: ${flag(o.recheckNotChecked)}`,
+    `Attempts: ${o.attempts}`,
+    `Always rescan: ${flag(o.alwaysRescan)}`,
     `Private project: ${flag(f.privateProject)}`,
     `Results: ${f.rows} rows, ${f.jobs} jobs`,
     `Orphan projects: ${f.orphanProjects}`,

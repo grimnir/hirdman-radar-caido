@@ -103,6 +103,9 @@ importers:
       '@caido/sdk-shared':
         specifier: 0.2.2
         version: 0.2.2
+      core:
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       tsdown:
         specifier: 0.22.3

@@ -211,6 +211,19 @@ export {
   rowsToJson,
   rowToJson,
 } from "./model/results-json";
+export {
+  DEFAULT_OPTIONS,
+  findingOptions,
+  LOWEST_LEVELS,
+  MAX_ATTEMPTS,
+  MIN_ATTEMPTS,
+  type Options,
+  readOptions,
+  serverHost,
+  serverUrlProblem,
+  SETTING_LABELS,
+  SETTINGS_DESCRIPTION,
+} from "./options";
 export { baseDomain, parentDomains } from "./view/parent-domains";
 export { type Clock, isAbortError, realClock } from "./jobs/clock";
 export { Job, type JobInit, type ServerJob } from "./jobs/job";
