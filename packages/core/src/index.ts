@@ -199,6 +199,10 @@ export {
 } from "./model/result-store";
 export { MAX_STRING } from "./model/json-reader";
 export {
+  cardFromJson,
+  cardToJson,
+  historyFromJson,
+  historyToJson,
   MAX_CHARS,
   type ProjectBlock,
   type ReadOptions,

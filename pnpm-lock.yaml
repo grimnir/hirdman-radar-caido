@@ -50,6 +50,9 @@ importers:
 
   packages/backend:
     dependencies:
+      core:
+        specifier: workspace:*
+        version: link:../core
       shared:
         specifier: workspace:*
         version: link:../shared

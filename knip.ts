@@ -15,8 +15,8 @@ const config: RawConfigurationOrFn = {
       project: ["src/**/*.ts"],
     },
     "packages/backend": {
-      entry: ["src/index.ts"],
-      project: ["src/**/*.ts"],
+      entry: ["src/index.ts", "test/**/*.test.ts"],
+      project: ["src/**/*.ts", "test/**/*.ts"],
       ignoreDependencies: ["caido"],
     },
     "packages/frontend": {

@@ -937,6 +937,33 @@ function rowObject(
   ]);
 }
 
+function cardObject(c: DomainCard): string {
+  return object([
+    c.emails === undefined ? undefined : whole("emails", c.emails),
+    c.urls === undefined ? undefined : whole("urls", c.urls),
+    str("risk", c.risk),
+    c.found === undefined ? undefined : whole("found", c.found),
+    c.checked === undefined ? undefined : whole("checked", c.checked),
+  ]);
+}
+
+function historyArray(h: DomainHistory): string {
+  return array(
+    h.entries.map((e) =>
+      object([
+        str("at", iso(e.at)),
+        whole("hosts", e.hosts),
+        whole("leaks", e.leaks),
+        whole("high", e.high),
+        whole("stealer", e.stealer),
+        whole("work", e.work),
+        whole("personal", e.personal),
+        whole("db_records", e.dbRecords),
+      ]),
+    ),
+  );
+}
+
 function headerObject(
   rows: readonly HostResult[],
   cards: ReadonlyMap<string, DomainCard>,
@@ -946,45 +973,14 @@ function headerObject(
   if (first === undefined) return "{}";
   const card = cards.get(first.domain);
   const kept = card === undefined || domainCardIsEmpty(card) ? undefined : card;
-  const entries = histories.get(first.domain)?.entries ?? [];
-  if (kept === undefined && entries.length === 0) return "{}";
+  const history = histories.get(first.domain) ?? DOMAIN_HISTORY_EMPTY;
+  if (kept === undefined && historyIsEmpty(history)) return "{}";
   return object([
     str("domain", first.domain),
-    kept === undefined
+    kept === undefined ? undefined : member("card", cardObject(kept)),
+    historyIsEmpty(history)
       ? undefined
-      : member(
-          "card",
-          object([
-            kept.emails === undefined
-              ? undefined
-              : whole("emails", kept.emails),
-            kept.urls === undefined ? undefined : whole("urls", kept.urls),
-            str("risk", kept.risk),
-            kept.found === undefined ? undefined : whole("found", kept.found),
-            kept.checked === undefined
-              ? undefined
-              : whole("checked", kept.checked),
-          ]),
-        ),
-    entries.length === 0
-      ? undefined
-      : member(
-          "history",
-          array(
-            entries.map((e) =>
-              object([
-                str("at", iso(e.at)),
-                whole("hosts", e.hosts),
-                whole("leaks", e.leaks),
-                whole("high", e.high),
-                whole("stealer", e.stealer),
-                whole("work", e.work),
-                whole("personal", e.personal),
-                whole("db_records", e.dbRecords),
-              ]),
-            ),
-          ),
-        ),
+      : member("history", historyArray(history)),
   ]);
 }
 
@@ -1008,4 +1004,44 @@ export function rowsToJson(
 /** One row as a JSON object that holds all its texts; for a store that keeps one row per record. */
 export function rowToJson(row: HostResult): string {
   return rowObject(row, undefined);
+}
+
+/** A domain card as the "card" of a block header; for a store that keeps the card apart from the rows. */
+export function cardToJson(card: DomainCard): string {
+  return cardObject(card);
+}
+
+/** A card from `cardToJson`; undefined when the text is no card or the card says nothing. */
+export function cardFromJson(json: string): DomainCard | undefined {
+  const r = new Reader(json);
+  try {
+    if (r.peek() !== "object") return undefined;
+    const card = cardOf(r);
+    if (!r.atEnd()) return undefined;
+    return domainCardIsEmpty(card) ? undefined : card;
+  } catch (e) {
+    if (e instanceof Unreadable) return undefined;
+    throw e;
+  }
+}
+
+/** A domain history as the "history" of a block header; for a store that keeps it apart from the rows. */
+export function historyToJson(history: DomainHistory): string {
+  return historyArray(history);
+}
+
+/**
+ * A history from `historyToJson`, each entry that reads, the last MAX_HISTORY of them; undefined when the text is no
+ * history at all.
+ */
+export function historyFromJson(json: string): DomainHistory | undefined {
+  const r = new Reader(json);
+  try {
+    if (r.peek() !== "array") return undefined;
+    const history = historyOf(r);
+    return r.atEnd() ? history : undefined;
+  } catch (e) {
+    if (e instanceof Unreadable) return undefined;
+    throw e;
+  }
 }
