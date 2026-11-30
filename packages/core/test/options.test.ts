@@ -207,8 +207,8 @@ describe("setting labels", () => {
     expect(SETTING_LABELS.autoFindings.info).toContain("once per host");
   });
 
-  // From panelHasOneLineDescriptionAndSearchKeywords: Caido's settings have no search keywords.
-  it("the settings description is one line that names Private project", () => {
+  // not ported: the search keywords half of this test (Caido's settings have no search keywords).
+  it("panelHasOneLineDescriptionAndSearchKeywords", () => {
     expect(SETTINGS_DESCRIPTION).not.toContain("\n");
     expect(SETTINGS_DESCRIPTION).toContain("Private project");
   });

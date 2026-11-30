@@ -59,7 +59,9 @@ export class Settings {
         this.changedWhileLoading[key] = next[key];
       }
     }
-    for (const key of keys) await this.repo.setSetting(key, next[key]);
+    // Queued now, with the change in memory: the repo writes in order, so a later update's writes come after these.
+    // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
+    await Promise.all(keys.map((key) => this.repo.setSetting(key, next[key])));
     return next;
   }
 }

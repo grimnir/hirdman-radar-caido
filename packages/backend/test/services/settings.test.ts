@@ -1,6 +1,6 @@
 /* eslint-disable compat/compat -- tests run in Node */
 import { DEFAULT_OPTIONS, type Options } from "core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Settings } from "../../src/services/settings";
 import { reopen, setup } from "../storage/samples";
@@ -59,12 +59,37 @@ describe("settings", () => {
     const again = new Settings(reopen(s));
     expect(await again.load()).toEqual(changed);
     expect(again.options()).toEqual(changed);
-    // Every option is read under its own name.
-    for (const [i, key] of STORED_KEYS.entries()) {
-      await s.repo.setSetting(key, Object.values(DEFAULT_OPTIONS)[i]);
-    }
-    expect(await new Settings(reopen(s)).load()).toEqual(DEFAULT_OPTIONS);
     expect(Object.keys(DEFAULT_OPTIONS)).toEqual(STORED_KEYS);
+  });
+
+  it("every option is read under its own name", async () => {
+    // A value other than the default for each option.
+    const other: Options = {
+      serverUrl: "https://radar.example.com:8443",
+      directTls: true,
+      autoFindings: false,
+      includeOutOfScope: false,
+      lowest: "MEDIUM",
+      watchTraffic: true,
+      highlight: true,
+      recheckNotChecked: false,
+      attempts: 9,
+      alwaysRescan: true,
+      harvest: false,
+    };
+    for (const key of STORED_KEYS) {
+      const s = await setup();
+      await s.repo.setSetting(key, other[key as keyof Options]);
+      expect(await new Settings(s.repo).load(), key).toEqual({
+        ...DEFAULT_OPTIONS,
+        [key]: other[key as keyof Options],
+      });
+    }
+    const s = await setup();
+    for (const key of STORED_KEYS) {
+      await s.repo.setSetting(key, other[key as keyof Options]);
+    }
+    expect(await new Settings(s.repo).load()).toEqual(other);
   });
 
   it("attempts clamp to 1..10", async () => {
@@ -152,19 +177,51 @@ describe("settings", () => {
 
   it("a change made while the settings load is kept", async () => {
     const s = await setup();
+    await s.repo.setSetting("serverUrl", "https://radar.example.com");
     await s.repo.setSetting("attempts", 3);
-    await s.repo.setSetting("watchTraffic", true);
+    // The load stops before it reads watchTraffic, long after it read serverUrl, the first key.
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const reached: string[] = [];
+    const read = s.repo.getSetting.bind(s.repo);
+    s.repo.getSetting = async <T>(key: string): Promise<T | undefined> => {
+      if (key === "watchTraffic") {
+        reached.push(key);
+        await gate;
+      }
+      return read<T>(key);
+    };
     const settings = new Settings(s.repo);
     const loading = settings.load();
-    const updating = settings.update({ watchTraffic: false });
-    const loaded = await loading;
-    await updating;
-    expect(loaded).toEqual({ ...DEFAULT_OPTIONS, attempts: 3 });
-    expect(settings.options()).toEqual({ ...DEFAULT_OPTIONS, attempts: 3 });
-    expect(await new Settings(reopen(s)).load()).toEqual({
+    await vi.waitFor(() => expect(reached).toEqual(["watchTraffic"]));
+    await settings.update({ serverUrl: "https://radar.example.org" });
+    release();
+    const changed = {
       ...DEFAULT_OPTIONS,
+      serverUrl: "https://radar.example.org",
       attempts: 3,
+    };
+    expect(await loading).toEqual(changed);
+    expect(settings.options()).toEqual(changed);
+    expect(await new Settings(reopen(s)).load()).toEqual(changed);
+  });
+
+  it("overlapping updates leave the stored settings equal to the ones in memory", async () => {
+    const s = await setup();
+    const settings = new Settings(s.repo);
+    await settings.load();
+    const first = settings.update({
+      serverUrl: "https://radar.example.org",
+      directTls: true,
     });
+    const second = settings.update({ directTls: false });
+    await Promise.all([first, second]);
+    expect(settings.options()).toEqual({
+      ...DEFAULT_OPTIONS,
+      serverUrl: "https://radar.example.org",
+      directTls: false,
+    });
+    expect(await new Settings(reopen(s)).load()).toEqual(settings.options());
   });
 
   it("a failed save rejects and keeps the change in memory", async () => {
