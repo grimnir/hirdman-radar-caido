@@ -110,7 +110,7 @@ describe("done line", () => {
     expect(line.fresh?.tip).toContain(
       "Hosts checked in the last 24 h are not sent again",
     );
-    expect(line.fresh?.tip).not.toContain("—");
+    expect(line.fresh?.tip).not.toContain("\u2014");
   });
 
   it("noSavedScanOffersTheNormalCheck", () => {

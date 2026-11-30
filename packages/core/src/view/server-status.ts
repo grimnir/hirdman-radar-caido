@@ -103,7 +103,7 @@ export interface ServerStatusDeps {
   gate: MetaGate;
   /** GET /meta on the Server URL; rejects with an ApiException when the server does not answer. */
   meta(): Promise<Meta>;
-  log(message: string): void;
+  log(message: string, cause?: unknown): void;
   /** Milliseconds from any steady clock. */
   nowMs(): number;
 }
@@ -250,7 +250,7 @@ export class ServerStatus {
         this.d.log(`Hirdman Radar: server check failed: ${e.message}`);
         return serverLineFailed(e, server.host);
       }
-      this.d.log("Hirdman Radar: server check failed");
+      this.d.log("Hirdman Radar: server check failed", e);
       return SERVER_LINE_UNEXPECTED;
     }
   }
@@ -259,7 +259,10 @@ export class ServerStatus {
   async limitsNow(
     o: StatusOptions = this.d.options(),
   ): Promise<Limits | undefined> {
-    if (typeof problemOf(o.serverUrl) === "string") return undefined;
+    // Nothing is sent in a private project, on any path.
+    if (o.offForProject || typeof problemOf(o.serverUrl) === "string") {
+      return undefined;
+    }
     try {
       return (await this.d.meta()).limits;
     } catch {

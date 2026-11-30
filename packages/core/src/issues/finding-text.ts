@@ -409,3 +409,123 @@ export function findingDescription(
     .filter((p) => p !== "")
     .join("\n\n");
 }
+
+const ESCAPES: Readonly<Record<string, string>> = {
+  "<": "&lt;",
+  ">": "&gt;",
+  "&": "&amp;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** One character as text: markup escaped; control, format, surrogate and invalid code points dropped. */
+function cleanChar(cp: number): string {
+  const ch = String.fromCodePoint(cp);
+  const escaped = ESCAPES[ch];
+  if (escaped !== undefined) return escaped;
+  return keep(cp) ? ch : "";
+}
+
+/** The text with the allowed tags kept and everything else escaped, as Java's `IssueHtml.clean` writes it. */
+function cleanHtml(html: string): string {
+  const s = html.length > MAX_HTML ? html.slice(0, MAX_HTML) : html;
+  let out = "";
+  // Open tags, innermost last: a closer shuts everything inside it, the rest is shut at the end.
+  const open: string[] = [];
+  const tag = (i: number): number => {
+    if (s.startsWith("<br>", i)) {
+      out += "<br>";
+      return i + 4;
+    }
+    if (open.length < MAX_DEPTH) {
+      for (const t of TAGS) {
+        const opener = `<${t}>`;
+        if (s.startsWith(opener, i)) {
+          out += opener;
+          open.push(t);
+          return i + opener.length;
+        }
+      }
+      if (!open.includes("a")) {
+        LINK.lastIndex = i;
+        const m = LINK.exec(s);
+        const host = m?.[1];
+        if (m !== null && host !== undefined && allowed(host, undefined)) {
+          out += m[0];
+          open.push("a");
+          return i + m[0].length;
+        }
+      }
+    }
+    for (let k = open.length - 1; k >= 0; k--) {
+      const t = open[k] ?? "";
+      if (s.startsWith(`</${t}>`, i)) {
+        while (open.length > k) out += `</${open.pop() ?? ""}>`;
+        return i + t.length + 3;
+      }
+    }
+    return i;
+  };
+  for (let i = 0; i < s.length;) {
+    const cp = s.codePointAt(i) ?? 0;
+    if (cp === 0x3c) {
+      const end = tag(i);
+      if (end > i) {
+        i = end;
+        continue;
+      }
+    }
+    if (cp === 0x26) {
+      ENTITY.lastIndex = i;
+      const m = ENTITY.exec(s);
+      if (m !== null) {
+        const [whole, named, dec, hex] = m;
+        if (named !== undefined) out += whole;
+        else
+          out += cleanChar(
+            validCode(
+              Number.parseInt(dec ?? hex ?? "0", dec === undefined ? 16 : 10),
+            ),
+          );
+        i += whole.length;
+        continue;
+      }
+    }
+    out += cleanChar(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
+  while (open.length > 0) out += `</${open.pop() ?? ""}>`;
+  return out;
+}
+
+function validCode(cp: number): number {
+  return cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? 0 : cp;
+}
+
+/**
+ * The server's HTML as plain text for a text area, as the Burp extension showed it: allowed tags become line breaks and
+ * bullets, other tags go, and the entities become characters. Indentation and empty list items stay, and the text is not
+ * cut. What was escaped stays as the text it was, so the result is only ever shown as text, never as Markdown or HTML.
+ */
+export function plainHtml(html: string | undefined): string {
+  if (html === undefined) return "";
+  const s = cleanHtml(html)
+    .replace(/<br>/g, "\n")
+    .replace(/<\/p>/g, "\n\n")
+    .replace(/<p>/g, "")
+    .replace(/<\/li>/g, "\n")
+    .replace(/<li>/g, "- ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#([0-9]{1,7});/g, (_m, n: string) => {
+      const c = Number(n);
+      return c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)
+        ? ""
+        : String.fromCodePoint(c);
+    })
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+  return s.replace(/\n{3,}/g, "\n\n").trim();
+}

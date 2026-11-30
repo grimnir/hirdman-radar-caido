@@ -32,13 +32,13 @@ export const HEADER_TIPS: Readonly<Record<ColumnId, string | undefined>> = {
     " sources have no date, so newer leaks may exist. Hover a cell for the sources.",
   "Login page": "A login page seen in Caido traffic for this host.",
   Findings:
-    "Findings of Medium severity or higher that Caido holds for the host, not counting this plugin's own. Read from Caido" +
-    " when the domain is shown, then kept up to date from the scanner. Not saved.",
+    "Findings that Caido holds for the host, not counting this plugin's own. Read from Caido when the domain is shown," +
+    " then kept up to date as new findings come in. Not saved.",
   Traffic:
-    "Whether Caido has traffic for the host: yes after a request passed Caido or the Sitemap holds a response, no when" +
+    "Whether Caido has traffic for the host: yes after a request passed Caido or HTTP History holds one, no when" +
     " it holds none, blank until Caido was asked. Worked out here, not saved.",
   Triage:
-    "Your own status for the host, as in Caido's Organizer: New, In progress, Done, Ignored or Reported. Press F2 on the" +
+    "Your own status for the host: New, In progress, Done, Ignored or Reported. Press F2 on the" +
     " cell or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved" +
     " in the project and in the JSON export, never sent to the server.",
   Status: "Hover a cell for the time of the last check.",

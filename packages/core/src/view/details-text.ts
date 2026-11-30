@@ -1,6 +1,6 @@
 import type { BreachSource, Finding } from "../api/events";
 import { oneLine } from "../api/text";
-import { htmlText } from "../issues/finding-text";
+import { plainHtml as plain } from "../issues/finding-text";
 import { type HostResult, review } from "../model/host-result";
 import { compareRisk, riskLabel, riskOfSeverity } from "../model/risk";
 import { triageStatusLabel } from "../model/triage";
@@ -11,21 +11,6 @@ import { hostLines } from "./host-view";
 export const DETAILS_NONE = "Select a host to see its details.";
 export const DETAILS_TAB = "Details";
 export const LOGIN_TAB = "Login page";
-
-// The characters `htmlText` escapes with a backslash; its text is Markdown, and this pane shows plain text.
-const ESCAPED = /\\([\\`*_~|[\]@(:.#+\-=)])/g;
-
-/**
- * The server's HTML as plain text for a text area: the lists and paragraphs of `htmlText`, with its Markdown and entity
- * escapes taken off again. Whatever was markup stays the text it was, so the result is only ever shown as text.
- */
-function plain(html: string | undefined): string {
-  return htmlText(html)
-    .replace(ESCAPED, "$1")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
 
 function sourceTable(sources: readonly BreachSource[]): string {
   const name = (s: BreachSource): string => oneLine(s.name ?? "");

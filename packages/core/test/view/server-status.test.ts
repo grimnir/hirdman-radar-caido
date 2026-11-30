@@ -22,6 +22,7 @@ class Rig {
   answer: Meta | Error = META;
   metaCalls = 0;
   errors: string[] = [];
+  causes: unknown[] = [];
   now = 0;
   options: StatusOptions = { serverUrl: DEFAULT, offForProject: false };
   /** When set, an answer waits for it. */
@@ -34,7 +35,10 @@ class Rig {
       options: () => this.options,
       gate: this.gate,
       meta: () => this.meta(),
-      log: (m) => this.errors.push(m),
+      log: (m, cause) => {
+        this.errors.push(m);
+        this.causes.push(cause);
+      },
       nowMs: () => this.now,
     });
   }
@@ -109,6 +113,8 @@ describe("server status", () => {
     );
     expect(r.status.line.tryAgain).toBe(true);
     expect(r.errors).toEqual(["Hirdman Radar: server check failed"]);
+    // The line sends the user to the logs, so the cause is logged with the message.
+    expect((r.causes[0] as Error).message).toBe("boom");
     expect(SERVER_LINE_UNEXPECTED.tryAgain).toBe(true);
   });
 
@@ -300,5 +306,14 @@ describe("server status", () => {
     expect(await r.status.limitsNow(bad)).toBeUndefined();
     expect(r.metaCalls).toBe(3);
     expect(r.errors).toEqual([]);
+  });
+
+  it("limitsNowAsksNothingInAPrivateProject", async () => {
+    const r = new Rig();
+    const off: StatusOptions = { serverUrl: DEFAULT, offForProject: true };
+    expect(await r.status.limitsNow(off)).toBeUndefined();
+    r.options = off;
+    expect(await r.status.limitsNow()).toBeUndefined();
+    expect(r.metaCalls).toBe(0);
   });
 });

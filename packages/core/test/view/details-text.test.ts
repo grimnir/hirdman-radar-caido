@@ -194,3 +194,29 @@ describe("details pane text", () => {
     expect(pane.text).toContain("vpn.example.com");
   });
 });
+
+describe("details text of long server text", () => {
+  it("aLongRemediationAndAMarkdownHeavyDetailAreShownWhole", () => {
+    const remediation = `${"step ".repeat(1000)}LAST`;
+    const detail = `${"a_b*c ".repeat(300)}TAIL`;
+    const f = makeFinding({
+      kind: "k",
+      severity: "high",
+      confidence: "firm",
+      name: "Name",
+      detail,
+      remediation: `<p>${remediation}</p>`,
+    });
+    const r = hostResult({
+      host: "a.example.com",
+      domain: "example.com",
+      status: "CHECKED",
+      stealer: 1,
+      findings: [f],
+      checkedAt: AT,
+    });
+    const text = detailsText(r, AT);
+    expect(text).toContain(`Detail: ${detail}\n`);
+    expect(text).toContain(`Remediation: ${remediation}\n`);
+  });
+});

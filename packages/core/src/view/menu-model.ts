@@ -41,22 +41,29 @@ export function menuModel(
 export interface RowMenuItem {
   readonly id: string;
   readonly label: string;
+  /** Items of one group sit together; Java's menu has a separator between groups. */
+  readonly group: number;
 }
 
 /**
- * The row menu of the results table, in order. "Check the most important" takes its count from `importantText` once the
- * limits are known. Burp's Repeater is Replay and its issues are findings.
+ * The row menu of the results table, in the order and with the labels of the Burp extension's row menu, with the
+ * replacements only (Repeater is Replay, issues are findings) and without the items the design leaves out. "Check the
+ * most important" takes its count from `importantText` once the limits are known.
  */
 export const ROW_MENU: readonly RowMenuItem[] = [
-  { id: "check", label: "Check" },
-  { id: "check-again", label: "Check again" },
-  { id: "check-top", label: importantText(0) },
-  { id: "create-findings", label: "Create findings" },
-  { id: "send-login-to-replay", label: "Send login page to Replay" },
-  { id: "triage", label: "Triage and note..." },
-  { id: "triage-status", label: "Set triage status" },
-  { id: "copy-report", label: "Copy for report" },
-  { id: "copy-csv", label: "Copy as CSV" },
-  { id: "copy-urls", label: "Copy as URLs" },
-  { id: "remove", label: "Remove from results" },
+  { id: "check", label: "Check selected hosts", group: 0 },
+  { id: "check-top", label: importantText(0), group: 0 },
+  { id: "check-again", label: "Check again", group: 0 },
+  { id: "send-login-to-replay", label: "Send login page to Replay", group: 1 },
+  {
+    id: "create-findings",
+    label: "Create findings for selected hosts",
+    group: 1,
+  },
+  { id: "copy-csv", label: "Copy as CSV", group: 2 },
+  { id: "copy-report", label: "Copy for report", group: 2 },
+  { id: "copy-urls", label: "Copy as URLs", group: 2 },
+  { id: "triage", label: "Triage and note...", group: 3 },
+  { id: "triage-status", label: "Set triage status", group: 3 },
+  { id: "remove", label: "Remove from results", group: 4 },
 ];

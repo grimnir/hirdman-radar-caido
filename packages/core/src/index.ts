@@ -235,6 +235,7 @@ export {
   htmlText,
   type HtmlTextOptions,
   MAX_DETAIL_CHARS,
+  plainHtml,
   plainText,
   severityWord,
 } from "./issues/finding-text";

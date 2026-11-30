@@ -60,20 +60,26 @@ describe("menu model", () => {
     expect(m.checkLabel).toBe("Check 10 selected hosts for leaks");
   });
 
-  it("theRowMenuListsTheDesignItemsInOrder", () => {
+  it("theRowMenuFollowsJavasLabelsAndOrder", () => {
+    // Java's RadarTab row menu with the replacements (Repeater is Replay, issues are findings), without the items
+    // the design leaves out.
     expect(ROW_MENU.map((i) => i.label)).toEqual([
-      "Check",
-      "Check again",
+      "Check selected hosts",
       "Check the most important",
-      "Create findings",
+      "Check again",
       "Send login page to Replay",
+      "Create findings for selected hosts",
+      "Copy as CSV",
+      "Copy for report",
+      "Copy as URLs",
       "Triage and note...",
       "Set triage status",
-      "Copy for report",
-      "Copy as CSV",
-      "Copy as URLs",
       "Remove from results",
     ]);
     expect(new Set(ROW_MENU.map((i) => i.id)).size).toBe(ROW_MENU.length);
+    // Java's separators: check items, Replay and Create, copy items, triage items, Remove.
+    expect(ROW_MENU.map((i) => i.group)).toEqual([
+      0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4,
+    ]);
   });
 });
