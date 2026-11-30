@@ -45,7 +45,7 @@ export class TrafficWatcher {
   private readonly noted = new Set<string>();
   private last: TrafficCheck | undefined;
   /** The project the pending hosts and the last check belong to, as of the last `reset`. */
-  private project = "";
+  private project: string;
   /** Counts resets, so a call that was under way when one happened can tell. */
   private generation = 0;
   /** Last state told to `waiting`. */
@@ -57,11 +57,14 @@ export class TrafficWatcher {
    */
   constructor(
     private readonly deps: TrafficDeps,
+    /** The project open now; batches are stamped with it until `reset` says another is. */
+    projectId: string,
     makeBatcher: (
       flush: (hosts: string[]) => void,
       tick: () => void,
     ) => NewHostBatcher,
   ) {
+    this.project = projectId;
     this.batcher = makeBatcher(
       (hosts) => {
         this.flush(hosts);
@@ -135,6 +138,8 @@ export class TrafficWatcher {
     const generation = this.generation;
     const job = this.deps.queueCheck(hosts, this.project);
     // A reset during the call (a project change) means the job belongs to the old project: it is not kept as `last`.
+    // Dropped by the adapter (another project is open): the hosts are not held out for a day.
+    if (job === undefined) this.batcher.forget(hosts);
     if (generation === this.generation) this.last = job;
   }
 

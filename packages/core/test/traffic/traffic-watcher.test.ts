@@ -49,13 +49,13 @@ function setup() {
       },
       waiting: (w) => waiting.push(w),
     },
+    "A",
     (flush, tick) =>
       new NewHostBatcher(clock, flush, {
         onError: (e) => errors.push(e),
         onTick: tick,
       }),
   );
-  watcher.reset("A");
   return {
     stamps,
     clock,
@@ -270,6 +270,27 @@ describe("TrafficWatcher", () => {
     await s.clock.advance(MIN);
     expect(s.stamps).toEqual(["A", "B"]);
     expect(s.hostsOf()).toEqual([["a.example.com"], ["b.example.com"]]);
+  });
+
+  it("hosts of a batch the adapter dropped are not held out for a day", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.current = "B";
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A"]);
+    expect(s.checks).toEqual([]);
+    // the same project is open again (no reset in between): the host is taken at its next request
+    s.state.current = "A";
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+  });
+
+  it("the watcher starts in the project it is given, with no reset", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    await s.clock.advance(MIN);
+    expect(s.stamps).toEqual(["A"]);
   });
 
   it("a reset inside queueCheck leaves no check of the old project behind", async () => {

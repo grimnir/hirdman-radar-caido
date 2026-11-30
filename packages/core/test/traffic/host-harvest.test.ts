@@ -8,7 +8,7 @@ import {
   ResultStore,
 } from "../../src/index";
 import { seen, type SeenOptions } from "../support/seen-response";
-import { byteLoopMs, medianMs } from "../support/timing";
+import { medianMs } from "../support/timing";
 
 function setup() {
   const store = new ResultStore();
@@ -317,22 +317,41 @@ describe("HostHarvest", () => {
     expect(edge.reads()).toBe(1);
   });
 
-  it("a 512 KiB script is scanned fast (timing guard)", () => {
+  it("a 512 KiB script is scanned in place: no big string is built (cost pinned without timing)", () => {
     const { harvest } = setup();
+    // The worst case: a dotted token every 5 bytes.
     const body = "a.b.c(d.e,f.g);".repeat(Math.floor((512 * 1024) / 15));
+    const response = seen({ contentType: "text/javascript", body }).response;
+    const original = String.fromCharCode;
+    let calls = 0;
+    let widest = 0;
+    const spy = vi
+      .spyOn(String, "fromCharCode")
+      .mockImplementation((...codes: number[]) => {
+        calls++;
+        widest = Math.max(widest, codes.length);
+        return original(...codes);
+      });
+    try {
+      harvest.seen(response);
+    } finally {
+      spy.mockRestore();
+    }
+    // Java's "compares bytes, allocates nothing": at most a token's own letters are turned into text, one at a time. The old
+    // code spread 8 KiB slices of the body into fromCharCode, 64 calls of 8192 arguments each.
+    expect(widest).toBeLessThanOrEqual(16);
+    expect(calls).toBeLessThanOrEqual(body.length);
+    // a generous ceiling for a gross regression
     const responses = Array.from(
-      { length: 40 },
+      { length: 10 },
       () => seen({ contentType: "text/javascript", body }).response,
     );
-    const baseline = byteLoopMs(new TextEncoder().encode(body));
-    const took = medianMs(responses.length, (i) => {
-      const r = responses[i];
-      if (r !== undefined) harvest.seen(r);
-    });
-    // The body is the worst case (a dotted token every 5 bytes), measured at 16 to 24 times the loop under a loaded run.
-    // Relative to a plain byte loop on this machine, with a generous absolute ceiling.
-    expect(took).toBeLessThan(baseline * 40);
-    expect(took).toBeLessThan(50);
+    expect(
+      medianMs(responses.length, (i) => {
+        const r = responses[i];
+        if (r !== undefined) harvest.seen(r);
+      }),
+    ).toBeLessThan(50);
   });
 
   it("finds names without TextDecoder or TextEncoder in the runtime", () => {
