@@ -26,8 +26,11 @@ export class PendingFindings {
     ) {
       return 0;
     }
-    return this.findings.drainPending(projectId, (host) =>
-      this.inScope(projectId, host),
+    // Out-of-scope hosts included now: a finding that waited for its host's scope is made whatever the scope says.
+    const all = this.settings.options().includeOutOfScope;
+    return this.findings.drainPending(
+      projectId,
+      (host) => all || this.inScope(projectId, host),
     );
   }
 }

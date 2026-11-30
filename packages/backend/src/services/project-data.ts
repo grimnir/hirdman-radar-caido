@@ -4,7 +4,11 @@ import {
   type DomainHistory,
   historyIsEmpty,
   type HostResult,
+  isDefaultTriage,
+  loginPageBetterThan,
   ResultStore,
+  withLogin,
+  withTriage,
 } from "core";
 
 import type { ScopeFindings } from "./scope-findings";
@@ -186,15 +190,32 @@ export class ProjectData {
 
   /**
    * A load that worked after a failed one. The saved rows and the session's are merged as an import is: per host the
-   * newer check wins and a tie keeps the saved row, so a host found since never replaces its saved check. The session's
-   * rows that won, which the failed load kept from being written, are queued again; cards and histories go under the
-   * session's. Ends a hold of the saves.
+   * newer check wins and a tie keeps the saved row, so a host found since never replaces its saved check. What the user
+   * did in the session outlives the merge: a triage set then wins, and a login page noted then wins when it says more
+   * (ResultStore.noteLogin's rule). The rows that differ from the saved ones, which the failed load kept from being
+   * written, are queued again; cards and histories go under the session's. Ends a hold of the saves.
    */
   adopt(loaded: ResultStore): void {
     this.held = undefined;
     const merged = new ResultStore();
     merged.restore(loaded.all());
     merged.merge(this.store.all());
+    for (const mine of this.store.all()) {
+      let r = merged.peek(mine.host);
+      if (r === undefined) continue;
+      const start = r;
+      if (!isDefaultTriage(mine.triage) && r.triage !== mine.triage) {
+        r = withTriage(r, mine.triage);
+      }
+      if (
+        mine.login !== undefined &&
+        mine.login !== r.login &&
+        loginPageBetterThan(mine.login, r.login)
+      ) {
+        r = withLogin(r, mine.login);
+      }
+      if (r !== start) merged.put(r);
+    }
     this.quiet = true;
     try {
       // Put in place without events: this object listens to the store, and it tells what changed below.

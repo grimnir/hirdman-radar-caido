@@ -23,4 +23,16 @@ describe("pending findings text", () => {
     );
     expect(pendingText(2, "A\nB")).toBe("2 findings wait until A B is open");
   });
+
+  it("findings that wait for their host's scope make the count an upper bound", () => {
+    expect(pendingText(1, "Client A", 2)).toBe(
+      "Up to 3 findings wait until Client A is open",
+    );
+    expect(pendingText(0, "Client A", 1)).toBe(
+      "Up to 1 finding waits until Client A is open",
+    );
+    expect(pendingText(3, "Client A", 0)).toBe(
+      "3 findings wait until Client A is open",
+    );
+  });
 });

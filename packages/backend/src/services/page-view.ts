@@ -12,6 +12,7 @@ import type {
 } from "shared";
 
 import { describe } from "../caido/logger";
+import type { PendingCount } from "../storage/repo";
 
 import { ROWS_EVERY_MS } from "./emitter";
 import type { RadarPlugin } from "./plugin";
@@ -233,7 +234,7 @@ export class PageView {
 
   /** "radar:pending": every project with findings waiting, named when Caido named it this session. */
   async refreshPending(): Promise<void> {
-    let counts: Map<string, number>;
+    let counts: Map<string, PendingCount>;
     try {
       counts = await this.p.repo.findings.pendingCounts();
     } catch (e) {
@@ -241,11 +242,11 @@ export class PageView {
       return;
     }
     this.pendingDto = {
-      projects: [...counts].map(([projectId, findings]) => {
+      projects: [...counts].map(([projectId, { findings, ifInScope }]) => {
         const name = this.p.names.get(projectId);
         return name === undefined
-          ? { projectId, findings }
-          : { projectId, projectName: name, findings };
+          ? { projectId, findings, ifInScope }
+          : { projectId, projectName: name, findings, ifInScope };
       }),
     };
     this.send("radar:pending", this.pendingDto);

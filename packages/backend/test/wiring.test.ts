@@ -7,8 +7,7 @@ import {
   OFF_FOR_PROJECT,
   pendingText,
   PRIVATE_HINT,
-  SCOPE_HOSTS_LEFT_OUT,
-  scopeLeftOutText,
+  SCOPE_REQUESTS_LEFT_OUT,
 } from "core";
 import type {
   JobsDto,
@@ -294,7 +293,7 @@ describe("backend wiring", () => {
     expect(w.fake.caido.titles()).toEqual([]);
     const pending = w.fake.sentEvents<PendingDto>("radar:pending").at(-1);
     expect(pending?.projects).toEqual([
-      { projectId: A, projectName: "Client A", findings: 2 },
+      { projectId: A, projectName: "Client A", findings: 2, ifInScope: 0 },
     ]);
     const waiting = pending!.projects[0]!;
     expect(pendingText(waiting.findings, waiting.projectName)).toBe(
@@ -768,8 +767,14 @@ describe("backend wiring", () => {
     await advance(w.fake, 1000);
     expect(w.fake.caido.titles()).toEqual([]);
     expect(
-      w.fake.sentEvents<PendingDto>("radar:pending").at(-1)?.projects[0],
-    ).toMatchObject({ projectId: A, projectName: "Client A" });
+      w.fake.sentEvents<PendingDto>("radar:pending").at(-1)?.projects,
+    ).toEqual([
+      { projectId: A, projectName: "Client A", findings: 0, ifInScope: 2 },
+    ]);
+    // Only the hosts in A's scope will get theirs, so the strip says "up to".
+    expect(pendingText(0, "Client A", 2)).toBe(
+      "Up to 2 findings wait until Client A is open",
+    );
 
     // Back in A: the host in A's scope gets its finding, the one out of it does not, and nothing waits any more.
     await w.fake.switchProject(A);
@@ -818,6 +823,44 @@ describe("backend wiring", () => {
       status: "CHECKED",
     });
     expect(savedRow(db, A, "y.example.com")).toMatchObject({ status: "FOUND" });
+  });
+
+  it("a triage set while the saved results could not be loaded outlives the reload", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("x.example.com")], []);
+    });
+    db.failReadWhen = (sql) =>
+      sql.includes("FROM hosts") ? new Error("database is locked") : undefined;
+    const w = await started({ db });
+    w.fake.server.subdomains = {
+      domain: "example.com",
+      subdomains: [{ host: "x.example.com" }],
+    };
+    await w.fake.call("findSubdomains", "example.com", false);
+    await advance(w.fake, 2000);
+    await w.fake.call(
+      "triage",
+      ["x.example.com"],
+      "IN_PROGRESS",
+      "Call the owner.",
+    );
+    db.failReadWhen = undefined;
+    await w.fake.switchProject(B);
+    await w.fake.switchProject(A);
+    await advance(w.fake, 2000);
+    const row = (await w.fake.call("snapshot")).rows[0]!.result;
+    expect([row.status, row.triage]).toEqual([
+      "CHECKED",
+      { status: "IN_PROGRESS", note: "Call the owner." },
+    ]);
+    expect(savedRow(db, A, "x.example.com")).toMatchObject({
+      status: "CHECKED",
+    });
+    const [again] = (await w.repo.loadProject(A)).store.all();
+    expect(again?.triage).toEqual({
+      status: "IN_PROGRESS",
+      note: "Call the owner.",
+    });
   });
 
   it("the deletes of server jobs left running never hold up the page, time out after 10 s and are only logged", async () => {
@@ -895,11 +938,12 @@ describe("backend wiring", () => {
     expect(w.fake.scopeAsked.get("x.other.org")).toBe(1);
   });
 
-  it("check in-scope hosts counts only hosts in scope against its cap and says when it hit it", async () => {
+  it("check in-scope hosts lists every in-scope host, as Burp did, and says when HTTP History was read only in part", async () => {
     const w = await started();
     w.fake.scopes.set("s1", new Set());
-    for (let i = 0; i < 10_000; i++)
+    for (let i = 0; i < 10_000; i++) {
       w.fake.caido.traffic(`h${i}.example.org`, "/");
+    }
     for (const h of ["a.example.com", "b.example.com"]) {
       w.fake.caido.traffic(h, "/");
       w.fake.scopes.get("s1")!.add(h);
@@ -907,16 +951,29 @@ describe("backend wiring", () => {
     await w.fake.call("setScope", "s1");
     const plan = await w.fake.call("checkInScope");
     expect(plan.hosts).toEqual(["a.example.com", "b.example.com"]);
-    expect(plan.leftOut).toBeUndefined();
+    expect(plan.requestsLeftOut).toBeUndefined();
 
-    for (let i = 0; i < 10_000; i++)
+    // No cap on the hosts: the server's hourly limit paces them.
+    for (let i = 0; i < 10_000; i++) {
       w.fake.scopes.get("s1")!.add(`h${i}.example.org`);
+    }
+    await w.fake.call("setScope", "s1");
+    expect((await w.fake.call("checkInScope")).hosts).toHaveLength(10_002);
+    expect(w.fake.logs).not.toContain(`log ${SCOPE_REQUESTS_LEFT_OUT}`);
+
+    // Past the read cap the rest of HTTP History is left out, and the plan says so.
+    for (let i = 0; i < 40_000; i++) {
+      w.fake.caido.traffic("late.example.com", `/p${i}`);
+    }
+    w.fake.caido.traffic("later.example.com", "/");
+    w.fake.scopes.get("s1")!.add("late.example.com");
+    w.fake.scopes.get("s1")!.add("later.example.com");
     await w.fake.call("setScope", "s1");
     const capped = await w.fake.call("checkInScope");
-    expect(capped.hosts).toHaveLength(10_000);
-    expect(capped.leftOut).toEqual(["hosts"]);
-    expect(scopeLeftOutText(capped.leftOut!)).toBe(SCOPE_HOSTS_LEFT_OUT);
-    expect(w.fake.logs).toContain(`log ${SCOPE_HOSTS_LEFT_OUT}`);
+    expect(capped.requestsLeftOut).toBe(true);
+    expect(capped.hosts).toContain("late.example.com");
+    expect(capped.hosts).not.toContain("later.example.com");
+    expect(w.fake.logs).toContain(`log ${SCOPE_REQUESTS_LEFT_OUT}`);
   });
 
   it("a settings or Private switch read that fails is shown, and the switch is read again when the project opens", async () => {

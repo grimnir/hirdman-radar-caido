@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  SCOPE_HOSTS_LEFT_OUT,
-  SCOPE_MAX_HOSTS,
   SCOPE_MAX_REQUESTS,
+  SCOPE_REQUESTS_LEFT_OUT,
   type ScopeCheckPlan,
   scopeCheckPlan,
-  scopeLeftOutText,
 } from "../../src/index";
 
 // Ports the plan of Java ScopeCheckTest: which in-scope hosts "Check in-scope hosts" sends, which it skips as checked in
@@ -70,18 +68,10 @@ describe("scope check", () => {
 });
 
 describe("scope check caps", () => {
-  it("says what a capped check left out, and that checked hosts let the next one go on", () => {
-    expect(scopeLeftOutText(["hosts"])).toBe(SCOPE_HOSTS_LEFT_OUT);
-    expect(SCOPE_HOSTS_LEFT_OUT).toBe(
-      "Only the first 10,000 hosts are listed. Hosts checked in the last 24 h are skipped, so the next check of in-scope hosts goes on with the rest.",
-    );
-    expect(scopeLeftOutText(["requests"])).toBe(
+  it("says when HTTP History held more requests than one check reads", () => {
+    expect(SCOPE_MAX_REQUESTS).toBe(50_000);
+    expect(SCOPE_REQUESTS_LEFT_OUT).toBe(
       "Only the first 50,000 requests of HTTP History were read; hosts seen only in later requests are not listed.",
     );
-    expect(scopeLeftOutText(["requests", "hosts"])).toBe(
-      `${scopeLeftOutText(["requests"])} ${SCOPE_HOSTS_LEFT_OUT}`,
-    );
-    expect(SCOPE_MAX_HOSTS).toBe(10_000);
-    expect(SCOPE_MAX_REQUESTS).toBe(50_000);
   });
 });

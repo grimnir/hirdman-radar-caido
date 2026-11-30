@@ -255,6 +255,28 @@ describe("CaidoFindings", () => {
     );
   });
 
+  it("a finding that waited for its host's scope is made out of scope too once out-of-scope hosts are included", async () => {
+    const w = await world(P2);
+    await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), {
+      ...AUTO,
+      ifInScope: new Set([VPN]),
+    });
+    w.caido.current = P1;
+    const privacy = new ProjectSwitch(w.s.repo);
+    await privacy.load(P1);
+    let options = { ...DEFAULT_OPTIONS, includeOutOfScope: false };
+    const pending = new PendingFindings(
+      w.findings,
+      privacy,
+      { options: () => options },
+      () => false,
+    );
+    // Turned on after the check: the host's scope no longer matters.
+    options = { ...DEFAULT_OPTIONS, includeOutOfScope: true };
+    expect(await pending.drain(P1)).toBe(1);
+    expect(w.caido.findings.map((f) => f.host)).toEqual([VPN]);
+  });
+
   it("pending findings stay pending while that project is Private", async () => {
     const w = await world(P2);
     await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER, WORK)), AUTO);

@@ -15,11 +15,9 @@ import {
   parseTriageStatus,
   planFindings,
   restHosts,
-  SCOPE_MAX_HOSTS,
   SCOPE_MAX_REQUESTS,
+  SCOPE_REQUESTS_LEFT_OUT,
   scopeCheckPlan,
-  type ScopeLeftOut,
-  scopeLeftOutText,
   serverHost,
   StatusText,
   triage,
@@ -176,26 +174,20 @@ export class RadarService implements RadarApi {
       (h) => pd.store.lastChecked(h),
       this.p.clock.now(),
     );
-    // Capped after the plan: hosts checked lately are skipped, so the next check goes on with the rest.
-    const leftOut: ScopeLeftOut[] = [];
-    if (!allRead) leftOut.push("requests");
-    if (plan.hosts.length > SCOPE_MAX_HOSTS) leftOut.push("hosts");
-    const send = plan.hosts.slice(0, SCOPE_MAX_HOSTS);
-    if (leftOut.length > 0) {
-      this.p.sdk.console.log(scopeLeftOutText(leftOut));
-    }
+    // Every planned host is listed, as Burp did: the server's hourly limit paces them.
+    if (!allRead) this.p.sdk.console.log(SCOPE_REQUESTS_LEFT_OUT);
     const limits =
-      send.length === 0
+      plan.hosts.length === 0
         ? undefined
         : await this.p.status.limitsNow(this.p.statusOptions(pd.id));
     return {
-      hosts: send,
+      hosts: plan.hosts,
       recent: plan.recent,
       internal: plan.internal,
       ...(limits?.hostsLeft === undefined
         ? {}
         : { hostsLeft: limits.hostsLeft }),
-      ...(leftOut.length === 0 ? {} : { leftOut }),
+      ...(allRead ? {} : { requestsLeftOut: true }),
     };
   }
 

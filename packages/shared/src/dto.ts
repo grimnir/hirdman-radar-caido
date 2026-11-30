@@ -97,15 +97,18 @@ export interface ScopeCheckDto {
   readonly internal: number;
   /** The server's hourly allowance of hosts for this address, when it gave one. */
   readonly hostsLeft?: number;
-  /** What the caps of one check left out, for scopeLeftOutText; missing when nothing was. */
-  readonly leftOut?: readonly ("hosts" | "requests")[];
+  /** HTTP History held more requests than one check reads; the question ends with SCOPE_REQUESTS_LEFT_OUT. */
+  readonly requestsLeftOut?: true;
 }
 
 /** Findings that wait until their project is the current one again. */
 export interface PendingProject {
   readonly projectId: string;
   readonly projectName?: string;
+  /** Findings that will be made once the project is open. */
   readonly findings: number;
+  /** Findings that will be made then only for hosts in its scope; pendingText says "up to" with any of them. */
+  readonly ifInScope: number;
 }
 
 /** "radar:pending": every project with findings waiting. */

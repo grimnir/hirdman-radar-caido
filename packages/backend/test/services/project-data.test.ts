@@ -1,4 +1,4 @@
-import { hostResult, type HostResult, ResultStore } from "core";
+import { type HostResult, hostResult, type LoginPage, ResultStore } from "core";
 import { describe, expect, it } from "vitest";
 
 import { ProjectData } from "../../src/services/project-data";
@@ -64,6 +64,55 @@ describe("ProjectData", () => {
     expect(saved.flatMap((s) => s.rows.map((r) => r.host)).sort()).toEqual([
       "y.example.com",
       "z.example.com",
+    ]);
+  });
+
+  it("a reload keeps the triage and a better login page noted while the load had failed", () => {
+    const { pd, saved } = failedLoad();
+    const form: LoginPage = {
+      kind: "PASSWORD_FORM",
+      label: "Password form",
+      path: "/login",
+    };
+    const known: LoginPage = {
+      kind: "KNOWN_PATH",
+      label: "Outlook Web",
+      path: "/owa/",
+    };
+    pd.store.found("example.com", [
+      "x.example.com",
+      "y.example.com",
+      "z.example.com",
+    ]);
+    pd.store.triage(["x.example.com"], () => ({
+      status: "IN_PROGRESS",
+      note: "Call the owner.",
+    }));
+    pd.store.noteLogin("x.example.com", known);
+    pd.store.noteLogin("y.example.com", form);
+    saved.length = 0;
+    pd.adopt(
+      storeOf([
+        hostResult({ ...checked("x.example.com", NOW - 60_000), login: form }),
+        hostResult({ ...checked("y.example.com", NOW - 60_000), login: known }),
+        hostResult({
+          ...checked("z.example.com", NOW - 60_000),
+          triage: { status: "IN_PROGRESS", note: "saved" },
+        }),
+      ]),
+    );
+    const x = pd.store.host("x.example.com");
+    expect([x?.status, x?.triage, x?.login]).toEqual([
+      "CHECKED",
+      { status: "IN_PROGRESS", note: "Call the owner." },
+      known,
+    ]);
+    // The saved login page says more, and a session row without a triage keeps the saved one.
+    expect(pd.store.host("y.example.com")?.login).toEqual(known);
+    expect(pd.store.host("z.example.com")?.triage.note).toBe("saved");
+    // The saved check with the session's triage and login page is saved; the rows left as saved are not.
+    expect(saved.flatMap((b) => b.rows.map((r) => r.host))).toEqual([
+      "x.example.com",
     ]);
   });
 

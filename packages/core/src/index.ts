@@ -412,13 +412,10 @@ export {
 export { pendingText } from "./view/pending-text";
 export { importantCount, NONE_LEFT, restHosts } from "./view/rest-check";
 export {
-  SCOPE_HOSTS_LEFT_OUT,
-  SCOPE_MAX_HOSTS,
   SCOPE_MAX_REQUESTS,
+  SCOPE_REQUESTS_LEFT_OUT,
   type ScopeCheckPlan,
   scopeCheckPlan,
-  type ScopeLeftOut,
-  scopeLeftOutText,
 } from "./view/scope-check";
 export {
   editTriage,

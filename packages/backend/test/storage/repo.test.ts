@@ -239,6 +239,7 @@ describe("repo", () => {
       projectId: string,
       host: string,
       state: "pending" | "created",
+      ifInScope = false,
     ) =>
       s.repo.findings.put({
         projectId,
@@ -246,15 +247,18 @@ describe("repo", () => {
         kind: "stealer_logs",
         state,
         payload: plannedFinding(host, "stealer_logs"),
+        ifInScope,
       });
     await put(P1, "a.example.com", "pending");
     await put(P1, "b.example.com", "pending");
     await put(P1, "c.example.com", "created");
-    await put(P2, "a.example.com", "pending");
+    await put(P1, "d.example.com", "pending", true);
+    await put(P2, "a.example.com", "pending", true);
+    // Those that wait for their host's scope are counted apart: some of them may never be made.
     expect(await s.repo.findings.pendingCounts()).toEqual(
       new Map([
-        [P1, 2],
-        [P2, 1],
+        [P1, { findings: 2, ifInScope: 1 }],
+        [P2, { findings: 0, ifInScope: 1 }],
       ]),
     );
   });

@@ -84,9 +84,21 @@ interface FindingStore {
   pending(projectId: string): Promise<FindingRecord[]>;
   /** Every request id the project's records of the host hold, in the order the records were first saved. */
   requestIds(projectId: string, host: string): Promise<string[]>;
-  /** How many pending records each project holds; projects without any are left out. */
-  pendingCounts(): Promise<Map<string, number>>;
+  /**
+   * How many pending records each project holds, those that wait for their host's scope (`ifInScope`) apart from the
+   * rest (`findings`); projects without any are left out.
+   */
+  pendingCounts(): Promise<Map<string, PendingCount>>;
 }
+
+/** A project's pending records: `findings` will be made, `ifInScope` only for hosts in scope then. */
+export interface PendingCount {
+  readonly findings: number;
+  readonly ifInScope: number;
+}
+
+/** How plannedJson starts a payload that waits for its host's scope; it writes the mark first for this. */
+const IF_IN_SCOPE_JSON = '{"ifInScope":true,';
 
 interface RepoOptions {
   /** Check times further ahead than a few minutes load as now. */
@@ -870,14 +882,24 @@ export class Repo {
     });
   }
 
-  private async pendingCounts(): Promise<Map<string, number>> {
-    const rows = await this.all<{ project_id: unknown; n: unknown }>(
-      "SELECT project_id, COUNT(*) AS n FROM created_findings WHERE state = 'pending' GROUP BY project_id",
+  private async pendingCounts(): Promise<Map<string, PendingCount>> {
+    const rows = await this.all<{
+      project_id: unknown;
+      n: unknown;
+      marked: unknown;
+    }>(
+      "SELECT project_id, COUNT(*) AS n, " +
+        "SUM(CASE WHEN substr(payload_json, 1, ?) = ? THEN 1 ELSE 0 END) AS marked " +
+        "FROM created_findings WHERE state = 'pending' GROUP BY project_id",
+      IF_IN_SCOPE_JSON.length,
+      IF_IN_SCOPE_JSON,
     );
-    const out = new Map<string, number>();
+    const out = new Map<string, PendingCount>();
     for (const r of rows) {
       const id = text(r.project_id);
-      if (id !== undefined) out.set(id, Number(r.n));
+      if (id === undefined) continue;
+      const marked = Number(r.marked ?? 0);
+      out.set(id, { findings: Number(r.n) - marked, ifInScope: marked });
     }
     return out;
   }
