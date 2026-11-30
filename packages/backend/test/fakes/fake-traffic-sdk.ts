@@ -29,6 +29,8 @@ export interface TrafficSpec {
   readonly bodyThrows?: boolean;
   /** The colour the request already has in HTTP History; "" or left out is none. */
   readonly color?: string;
+  /** request.getId() throws, as a bug in Caido's API would. */
+  readonly idThrows?: boolean;
 }
 
 type Events = BackendSDK["events"];
@@ -41,15 +43,17 @@ interface TrafficPair {
   readonly response: Response;
 }
 
-/** A request Caido keeps, for the traffic lookups: its host and whether it got a response. */
+/** A request Caido keeps, for the host queries: its id, host and path, and whether it got a response. */
 interface Stored {
+  readonly id: string;
   readonly host: string;
+  readonly path: string;
   readonly answered: boolean;
 }
 
 const READ_COLOR = /request\(id: \$id\) \{ metadata \{ color \} \}/;
 const SET_COLOR = /updateRequestMetadata\(id: \$id, input: \$input\)/;
-const TRAFFIC_FILTER = /^req\.host\.eq:"([^"\\]*)" and resp\.code\.gt:0$/;
+const HOST_FILTER = /^req\.host\.eq:"([^"\\]*)" and resp\.code\.gt:0$/;
 
 /** A Caido project with an id; the plugin reads nothing else of it. */
 function projectOf(id: string): Project {
@@ -63,7 +67,7 @@ function bytesOf(body: string | Uint8Array | undefined): Uint8Array {
 
 /**
  * Caido as the traffic hook and the history marks see it: the response event, the current project, HTTP History colours
- * read and written through GraphQL, and the requests query the traffic lookups use. Every GraphQL call and query is
+ * read and written through GraphQL, and the requests query of a host, page by page. Every GraphQL call and query is
  * written to `calls`. Request ids start at 1 in each fake, as they do in each Caido project.
  */
 export class FakeTrafficSdk {
@@ -77,8 +81,14 @@ export class FakeTrafficSdk {
   /** How many times getBody() and toRaw() were called. */
   bodyCalls = 0;
   rawReads = 0;
-  /** Runs inside the colour read, before it answers. */
-  duringRead: () => void = () => undefined;
+  /** Runs inside the colour read, before it answers, with the request id. */
+  duringRead: (id: string) => void = () => undefined;
+  /** Runs inside each requests query, before it answers, with its page size. */
+  duringQuery: (first: number) => void = () => undefined;
+  /** Requests whose colour cannot be read: the read throws. */
+  readonly unreadable = new Set<string>();
+  /** The requests the queries handed back, as "host path". */
+  readonly loaded: string[] = [];
   failGraphql: Error | undefined;
   private handler: Handler | undefined;
   private readonly projectHandlers: ProjectHandler[] = [];
@@ -93,7 +103,12 @@ export class FakeTrafficSdk {
     const id = String(this.nextId++);
     const host = spec.host ?? "a.example.com";
     this.colors.set(id, spec.color ?? "");
-    this.stored.push({ host: host.toLowerCase(), answered: true });
+    this.stored.push({
+      id,
+      host: host.toLowerCase(),
+      path: spec.path ?? "/",
+      answered: true,
+    });
     const headers: Record<string, string> = { ...spec.headers };
     if (spec.contentType !== undefined)
       headers["Content-Type"] = spec.contentType;
@@ -112,7 +127,10 @@ export class FakeTrafficSdk {
       },
     };
     const request = {
-      getId: () => id,
+      getId: () => {
+        if (spec.idThrows === true) throw new Error("broken getId");
+        return id;
+      },
       getHost: () => host,
       getPort: () => 443,
       getTls: () => true,
@@ -166,8 +184,10 @@ export class FakeTrafficSdk {
   }
 
   /** A request Caido keeps for the host without a response, as the plugin's GET / record. */
-  record(host: string): void {
-    this.stored.push({ host, answered: false });
+  record(host: string, path = "/"): void {
+    const id = String(this.nextId++);
+    this.colors.set(id, "");
+    this.stored.push({ id, host, path, answered: false });
   }
 
   private graphql<T>(
@@ -178,7 +198,10 @@ export class FakeTrafficSdk {
     const id = String(variables?.["id"]);
     if (READ_COLOR.test(query)) {
       this.calls.push(`read ${id}`);
-      this.duringRead();
+      this.duringRead(id);
+      if (this.unreadable.has(id)) {
+        return Promise.reject(new Error(`broken ${id}`));
+      }
       const color = this.colors.get(id);
       // Caido answers null for a request without a colour, and for an id the project does not hold.
       const request =
@@ -214,6 +237,7 @@ export class FakeTrafficSdk {
   private query(): RequestsQuery {
     let filter = "";
     let first = Number.POSITIVE_INFINITY;
+    let after = -1;
     const q = {
       filter: (f: string) => {
         filter = f;
@@ -223,19 +247,40 @@ export class FakeTrafficSdk {
         first = n;
         return q;
       },
+      after: (cursor: string) => {
+        after = Number(cursor);
+        return q;
+      },
       execute: (): Promise<RequestsConnection> => {
-        this.calls.push(`query ${filter} first ${String(first)}`);
-        const m = TRAFFIC_FILTER.exec(filter);
+        const page = first;
+        this.calls.push(`query ${filter} first ${String(page)}`);
+        const m = HOST_FILTER.exec(filter);
         if (m === null) {
           return Promise.reject(
             new Error(`the fake does not read the filter ${filter}`),
           );
         }
-        const items = this.stored
-          .filter((s) => s.host === m[1] && s.answered)
-          .slice(0, first)
-          .map((s) => ({ cursor: s.host, request: {}, response: {} }));
-        return Promise.resolve({ items } as unknown as RequestsConnection);
+        this.duringQuery(page);
+        // The cursor of a request is its place in the store.
+        const matching = this.stored
+          .map((s, at) => ({ s, at }))
+          .filter(({ s, at }) => s.host === m[1] && s.answered && at > after);
+        const taken = matching.slice(0, page);
+        for (const { s } of taken) this.loaded.push(`${s.host} ${s.path}`);
+        const items = taken.map(({ s, at }) => ({
+          cursor: String(at),
+          request: { getId: () => s.id },
+          response: {},
+        }));
+        return Promise.resolve({
+          items,
+          pageInfo: {
+            hasNextPage: matching.length > taken.length,
+            hasPreviousPage: after >= 0,
+            startCursor: items[0]?.cursor ?? "",
+            endCursor: items.at(-1)?.cursor ?? "",
+          },
+        } as unknown as RequestsConnection);
       },
     };
     return q as unknown as RequestsQuery;

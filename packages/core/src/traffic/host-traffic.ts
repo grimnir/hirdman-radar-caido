@@ -87,31 +87,60 @@ export class HostTraffic {
    * answer; both errors come back in `errors` and never stop the next hosts.
    */
   step(ask: (host: string) => boolean, now: () => number): StepOutcome {
+    const host = this.next();
+    if (host === undefined) return { delayMs: undefined, errors: [] };
     const errors: unknown[] = [];
-    let host: string | undefined;
-    while (host === undefined && this.pending.size > 0 && !this.closed) {
-      const next = this.pending.values().next().value as string;
-      this.pending.delete(next);
-      if (!this.yes.has(next) && !this.no.has(next)) host = next;
-    }
-    if (host === undefined) {
-      this.scheduled = false;
-      return { delayMs: undefined, errors };
-    }
+    let found: boolean | undefined;
+    let tookMs = 0;
     try {
       const start = now();
-      const found = ask(host);
+      found = ask(host);
+      tookMs = now() - start;
+    } catch (e) {
+      errors.push(e);
+    }
+    const out = this.record(host, found, tookMs);
+    return { delayMs: out.delayMs, errors: [...errors, ...out.errors] };
+  }
+
+  /**
+   * The first half of a step whose lookup is asynchronous: the next host that is still unknown, taken off the queue, or
+   * undefined when nothing is left (no step is on its way then). Its answer must come back through `record`.
+   */
+  next(): string | undefined {
+    while (this.pending.size > 0 && !this.closed) {
+      const next = this.pending.values().next().value as string;
+      this.pending.delete(next);
+      if (!this.yes.has(next) && !this.no.has(next)) return next;
+    }
+    this.scheduled = false;
+    return undefined;
+  }
+
+  /**
+   * The second half: what the lookup of `host` found, undefined when it failed or was not made (the host stays unknown),
+   * and how long it took. Gives the wait before the next step as `step` does, with a redraw that throws in `errors`.
+   */
+  record(
+    host: string,
+    found: boolean | undefined,
+    tookMs: number,
+  ): StepOutcome {
+    const errors: unknown[] = [];
+    if (found !== undefined) {
       this.pause =
-        now() - start > HostTraffic.SLOW_WALK_MS
+        tookMs > HostTraffic.SLOW_WALK_MS
           ? HostTraffic.SLOW_PAUSE_MS
           : HostTraffic.PAUSE_MS;
       if (!this.closed) {
         if (found) this.yes.add(host);
         else if (!this.yes.has(host)) this.no.add(host);
-        this.changed();
+        try {
+          this.changed();
+        } catch (e) {
+          errors.push(e);
+        }
       }
-    } catch (e) {
-      errors.push(e);
     }
     this.scheduled = this.pending.size > 0 && !this.closed;
     return { delayMs: this.scheduled ? this.pause : undefined, errors };

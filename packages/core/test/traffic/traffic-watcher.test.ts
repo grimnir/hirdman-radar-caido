@@ -379,9 +379,9 @@ describe("TrafficWatcher", () => {
   // not ported: extensionTrafficIsIgnored, intruderScannerAndSequencerRequestsAreNotNoted, intruderAndScannerResponsesAreNotLookedAt,
   // sequencerResponsesAreNotLookedAt, burpAiResponsesAreNotLookedAtButItsHostsAreNoted, everyHostBurpSendsToIsReportedExceptTheExtensions
   // (Burp's ToolType; the Caido adapter decides which requests reach noteRequest and seen)
-  // not ported: aFailedDrainIsLoggedAndTheWatcherGoesOn, aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce,
-  // aRequestThatCannotBeReadStillPassesAndIsLoggedOnce, aFailingListenerNeverStopsARequest (Burp thread error log; flush errors
-  // go to the batcher's onError, tested in new-host-batcher.test.ts)
+  // aFailedDrainIsLoggedAndTheWatcherGoesOn and aFailingListenerNeverStopsARequest are ported with the Caido hook, in
+  // backend/test/caido/traffic-hook.test.ts, which also says why aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce
+  // and aRequestThatCannotBeReadStillPassesAndIsLoggedOnce are not ported.
   // not ported: aRadarCall*, onlyTheRadarsOwnCallsToItsServerAreDropped, theServerUrlOfTheMomentDecides*, anIpv6ServerUrl*,
   // theOwnRequestsThatAreDroppedAreNotReported, theHeadersTheClientSendsNeverMakeItsOwnCallDropped (OwnRequests plumbing of Task 17;
   // its credential rule is classifyAddedHeaders, tested in credential-headers.test.ts)

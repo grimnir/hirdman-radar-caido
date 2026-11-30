@@ -15,26 +15,21 @@ import { describe, expect, it } from "vitest";
 
 import { TestClock } from "../../../core/test/fakes/test-clock";
 import { check, finding, FORM } from "../../../core/test/support/store-samples";
-import { HistoryMarks } from "../../src/caido/history";
-import {
-  installTrafficHook,
-  MAX_WAITING_STEPS,
-  STEPS_PER_TICK,
-} from "../../src/caido/traffic-hook";
+import { HISTORY_PAGE, HistoryMarks } from "../../src/caido/history";
+import { MAX_WAITING_STEPS, STEPS_PER_TICK } from "../../src/caido/steps";
+import { installTrafficHook } from "../../src/caido/traffic-hook";
 import { FakeTrafficSdk, type TrafficSpec } from "../fakes/fake-traffic-sdk";
 
-// Ports the Caido side of Java's TrafficWatcherTest and ProxyHighlightTest; the decisions themselves are core's and are
-// tested in core/test/traffic.
+// Ports the Caido side of Java's TrafficWatcherTest, ProxyHighlightTest, HistoryMarksTest and HostTrafficTest; the
+// decisions themselves are core's and are tested in core/test/traffic.
 //
 // not ported: aRequestThatCannotBeReadStillPassesAndIsLoggedOnce (Burp's HttpRequestToBeSent and its toolSource; a
 // response whose reading throws is covered by "odd responses never throw")
-// not ported: aFailedDrainIsLoggedAndTheWatcherGoesOn, aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce
-// (Java's drain failed in its store lookup, through RepeatedFailure; here a batch that fails is logged, see "a batch that
-// fails reaches the plugin log and the next one still comes")
+// not ported: aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce (Burp's RepeatedFailure; here every
+// batch that fails is logged, see aFailedDrainIsLoggedAndTheWatcherGoesOn)
 // not ported: everyHostBurpSendsToIsReportedExceptTheExtensions (Burp's ToolType; Caido's hook sees proxied traffic only,
-// and every host is reported, see "every response's host is reported for the Traffic column")
-// not ported: aResponseThatCannotBeReadPassesAndIsLoggedOnce, responsesToTheBrowserPassUnchanged (Montoya's annotations
-// and handler return values; Caido's hook cannot change a response and the colour step reads only the request id)
+// and every host marks the Traffic column, see "every response's host marks the Traffic column")
+// not ported: responsesToTheBrowserPassUnchanged (Montoya's handler return value; Caido's hook cannot change a response)
 
 const T0 = Date.parse("2026-11-17T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -60,8 +55,8 @@ function macrotask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function setup(o: Partial<Options> = {}) {
-  const clock = new TestClock(T0);
+function setup(o: Partial<Options> = {}, start = T0) {
+  const clock = new TestClock(start);
   const fake = new FakeTrafficSdk(P1);
   const stores = new Map<string, ResultStore>();
   const storeFor = (id: string): ResultStore => {
@@ -78,7 +73,7 @@ function setup(o: Partial<Options> = {}) {
     inScope: (_host: string): boolean => true,
     /** When set, the scope answer comes from here instead of `inScope`. */
     scopeAnswer: undefined as ((host: string) => Promise<boolean>) | undefined,
-    onHost: (_projectId: string, _host: string): void => undefined,
+    trafficChanged: (_projectId: string): void => undefined,
     queue: (hosts: readonly string[], projectId: string): TrafficCheck => {
       queued.push({ hosts: [...hosts], projectId });
       return { state: "WAITING", hosts: [...hosts] };
@@ -88,7 +83,7 @@ function setup(o: Partial<Options> = {}) {
   const logs: Logged[] = [];
   const logins: Login[] = [];
   const harvests: { domain: string; hosts: string[] }[] = [];
-  const hostsSeen: string[] = [];
+  const redraws: string[] = [];
   let scopeAsked = 0;
   const hook = installTrafficHook(fake.sdk, {
     storeFor,
@@ -103,9 +98,9 @@ function setup(o: Partial<Options> = {}) {
     queue: { checkFromTraffic: (hosts, id) => state.queue(hosts, id) },
     onLogin: (host, page, requestId) => logins.push({ host, page, requestId }),
     onHarvest: (domain, hosts) => harvests.push({ domain, hosts }),
-    onHost: (projectId, host) => {
-      hostsSeen.push(`${projectId} ${host}`);
-      state.onHost(projectId, host);
+    trafficChanged: (projectId) => {
+      redraws.push(projectId);
+      state.trafficChanged(projectId);
     },
     log: (message, cause) => logs.push({ message, cause }),
     clock,
@@ -119,18 +114,37 @@ function setup(o: Partial<Options> = {}) {
     logs,
     logins,
     harvests,
-    hostsSeen,
+    redraws,
     store: (id = P1) => storeFor(id),
     scopeAsked: () => scopeAsked,
     deliver: (spec: TrafficSpec = {}) => fake.deliver(spec),
+    /** The history walks' page queries, by host. */
+    walked: () =>
+      fake.calls
+        .filter((c) => c.endsWith(` first ${String(HISTORY_PAGE)}`))
+        .map((c) => /"([^"]*)"/.exec(c)?.[1]),
+    /** The Traffic column lookups, by host. */
+    lookedUp: () =>
+      fake.calls
+        .filter((c) => c.endsWith(" first 1"))
+        .map((c) => /"([^"]*)"/.exec(c)?.[1]),
     /** Lets the queued work run to its end, tick after tick. */
-    drain: async () => {
-      for (let i = 0; i < 20; i++) {
-        await macrotask();
-        await clock.advance(0);
+    drain,
+    /** `n` ticks of the history walk's 30 s timer, each walk let run to its end. */
+    ticks: async (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        await clock.advance(30_000);
+        await drain();
       }
     },
   };
+
+  async function drain(): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+      await macrotask();
+      await clock.advance(0);
+    }
+  }
 }
 
 /**
@@ -256,11 +270,11 @@ describe("installTrafficHook", () => {
       expect(s.hook.stats().responses).toBe(1500);
       await s.drain();
     }
-    const best = Math.min(...rounds);
-    expect(
-      best,
-      `handler ms per round: ${rounds.map((r) => r.toFixed(1)).join(", ")}`,
-    ).toBeLessThan(50);
+    const per = `handler ms per round: ${rounds.map((r) => r.toFixed(1)).join(", ")}`;
+    expect(Math.min(...rounds), per).toBeLessThan(50);
+    // The cold round pays for the JIT, so it gets a looser bound; it still catches a regression only a cold start shows.
+    // This is Node with a JIT: the budget in Caido's QuickJS interpreter is measured live in Task 29.
+    expect(rounds[0], per).toBeLessThan(150);
   });
 
   it("reads the body only for HTML on a known host without a login page", () => {
@@ -477,6 +491,28 @@ describe("installTrafficHook", () => {
     expect(s.fake.writes).toHaveLength(MAX_WAITING_STEPS + 1);
   });
 
+  it("a host whose scope test was skipped under a burst is asked again later", async () => {
+    const s = setup({ watchTraffic: true, highlight: true });
+    checked(s.store(), "vpn.example.com", "high");
+    const asked: string[] = [];
+    s.state.scopeAnswer = (host) => {
+      asked.push(host);
+      return Promise.resolve(true);
+    };
+    // The first response queues a scope test and a colour, every later one a colour: the queue is full.
+    for (let i = 0; i < MAX_WAITING_STEPS; i++) {
+      s.deliver({ host: "vpn.example.com" });
+    }
+    s.deliver({ host: "new.example.com" });
+    for (let i = 0; i <= MAX_WAITING_STEPS / STEPS_PER_TICK; i++) {
+      await macrotask();
+      await s.clock.advance(0);
+    }
+    s.deliver({ host: "new.example.com" });
+    await s.drain();
+    expect(asked).toEqual(["vpn.example.com", "new.example.com"]);
+  });
+
   it("names found in responses are reported by domain, only while the setting is on", () => {
     const s = setup({ harvest: false });
     s.store().found("example.com", ["www.example.com"]);
@@ -586,9 +622,9 @@ describe("installTrafficHook", () => {
     expect(s.queued).toEqual([]);
   });
 
-  it("a batch that fails reaches the plugin log and the next one still comes", async () => {
+  it("aFailedDrainIsLoggedAndTheWatcherGoesOn", async () => {
     const s = setup({ watchTraffic: true });
-    const broken = new Error("queue broke");
+    const broken = new Error("store broke");
     s.state.queue = () => {
       throw broken;
     };
@@ -608,20 +644,32 @@ describe("installTrafficHook", () => {
     expect(s.queued).toEqual([{ hosts: ["b.example.com"], projectId: P1 }]);
   });
 
-  it("every response's host is reported for the Traffic column, whatever the settings", () => {
+  it("every response's host marks the Traffic column, whatever the settings", () => {
     const s = setup();
+    s.store().found("example.com", [
+      "a.example.com",
+      "b.example.com",
+      "c.example.com",
+    ]);
     s.state.private.add(P1);
     s.deliver({ host: "a.example.com" });
-    s.deliver({ host: "b.example.com" });
+    s.deliver({ host: "B.example.com" });
+    s.deliver({ host: "other.example.org" });
     s.fake.switchProject(undefined);
     s.deliver({ host: "c.example.com" });
-    expect(s.hostsSeen).toEqual([`${P1} a.example.com`, `${P1} b.example.com`]);
+    expect(s.hook.traffic(P1, "a.example.com")).toBe(true);
+    expect(s.hook.traffic(P1, "b.example.com")).toBe(true);
+    // Only a host with a row is kept, and nothing without an open project.
+    expect(s.hook.traffic(P1, "other.example.org")).toBeUndefined();
+    expect(s.hook.traffic(P1, "c.example.com")).toBeUndefined();
+    expect(s.redraws).toEqual([P1, P1]);
   });
 
   it("aFailingListenerNeverStopsARequest", async () => {
     const s = setup({ watchTraffic: true });
+    s.store().found("example.com", ["a.example.com"]);
     s.state.inScope = () => false;
-    s.state.onHost = () => {
+    s.state.trafficChanged = () => {
       throw new Error("broken");
     };
     expect(() => s.deliver({ host: "a.example.com" })).not.toThrow();
@@ -635,6 +683,41 @@ describe("installTrafficHook", () => {
     expect(s.scopeAsked()).toBe(2);
   });
 
+  it("aResponseThatCannotBeReadPassesAndIsLoggedOnce", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 12);
+    const broken: TrafficSpec = { host: "vpn.example.com", idThrows: true };
+    expect(() => s.deliver(broken)).not.toThrow();
+    expect(() => s.deliver(broken)).not.toThrow();
+    await s.drain();
+    expect(messages(s.logs)).toEqual([
+      "Hirdman Radar: HTTP History highlight skipped a response",
+    ]);
+    expect((s.logs[0]?.cause as Error).message.startsWith("broken ")).toBe(
+      true,
+    );
+    expect(s.fake.writes).toEqual([]);
+  });
+
+  it("a project change that cannot be followed is logged once and never reaches Caido", () => {
+    const s = setup({ watchTraffic: true });
+    s.state.private.has = () => {
+      throw new Error("broken");
+    };
+    expect(() => {
+      s.fake.switchProject(P2);
+    }).not.toThrow();
+    expect(() => {
+      s.fake.switchProject(P1);
+    }).not.toThrow();
+    expect(s.logs).toEqual([
+      {
+        message: "Hirdman Radar: traffic check skipped a project change",
+        cause: new Error("broken"),
+      },
+    ]);
+  });
+
   it("does nothing without a current project", async () => {
     const s = setup({ watchTraffic: true, highlight: true, harvest: true });
     s.fake.switchProject(undefined);
@@ -643,31 +726,432 @@ describe("installTrafficHook", () => {
     await s.clock.advance(MIN);
     expect(s.scopeAsked()).toBe(0);
     expect(s.fake.bodyCalls).toBe(0);
-    expect(s.hostsSeen).toEqual([]);
+    expect(s.redraws).toEqual([]);
     expect(s.hook.stats().responses).toBe(1);
   });
 });
 
+describe("the Traffic column", () => {
+  it("hosts with leaks are looked up one per step with a pause between, and traffic that passes marks a host at once", async () => {
+    const s = setup();
+    s.fake.pair({ host: "b.example.com" });
+    for (const host of ["a.example.com", "b.example.com", "c.example.com"]) {
+      checked(s.store(), host, "low", 1);
+    }
+    checked(s.store(), "clean.example.com", undefined, 0);
+    await s.drain();
+    expect(s.lookedUp()).toEqual([]);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com"]);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com", "b.example.com"]);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual([
+      "a.example.com",
+      "b.example.com",
+      "c.example.com",
+    ]);
+    expect(s.hook.traffic(P1, "a.example.com")).toBe(false);
+    expect(s.hook.traffic(P1, "b.example.com")).toBe(true);
+    expect(s.hook.traffic(P1, "clean.example.com")).toBeUndefined();
+    expect(s.redraws).toEqual([P1, P1, P1]);
+    s.deliver({ host: "a.example.com" });
+    expect(s.hook.traffic(P1, "a.example.com")).toBe(true);
+    await s.clock.advance(MIN);
+    expect(s.lookedUp()).toHaveLength(3);
+  });
+
+  it("the rows already in the table are looked up once the saved results are in", async () => {
+    const s = setup();
+    s.fake.pair({ host: "a.example.com" });
+    const store = s.store(P2);
+    checked(store, "a.example.com", "low", 1);
+    checked(store, "b.example.com", undefined, 0);
+    s.fake.current = P2;
+    s.hook.loaded(P2);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com"]);
+    expect(s.hook.traffic(P2, "a.example.com")).toBe(true);
+  });
+
+  it("a lookup is made only in its project's Caido and never while it is Private, and is made once it is open again", async () => {
+    const s = setup();
+    s.fake.pair({ host: "a.example.com" });
+    s.state.private.add(P1);
+    s.deliver({ host: "x.example.org" });
+    checked(s.store(), "a.example.com", "low", 1);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual([]);
+    expect(s.hook.traffic(P1, "a.example.com")).toBeUndefined();
+    // Unticked: the next response sees it, and the host is looked up.
+    s.state.private.clear();
+    s.deliver({ host: "x.example.org" });
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com"]);
+    // A host checked while another project is open waits for its own project.
+    s.fake.switchProject(P2);
+    checked(s.store(), "b.example.com", "low", 1);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com"]);
+    s.fake.switchProject(P1);
+    await s.clock.advance(1000);
+    expect(s.lookedUp()).toEqual(["a.example.com", "b.example.com"]);
+    expect(s.hook.traffic(P1, "b.example.com")).toBe(false);
+  });
+
+  it("a lookup that fails is logged once and the next hosts are still looked up", async () => {
+    const s = setup();
+    s.fake.pair({ host: "b.example.com" });
+    let fail = true;
+    s.fake.duringQuery = () => {
+      if (fail) {
+        fail = false;
+        throw new Error("down");
+      }
+    };
+    checked(s.store(), "a.example.com", "low", 1);
+    checked(s.store(), "b.example.com", "low", 1);
+    await s.clock.advance(2000);
+    expect(s.lookedUp()).toEqual(["a.example.com", "b.example.com"]);
+    expect(s.hook.traffic(P1, "a.example.com")).toBeUndefined();
+    expect(s.hook.traffic(P1, "b.example.com")).toBe(true);
+    expect(s.logs).toEqual([
+      {
+        message: "Hirdman Radar: the Traffic column lookup failed",
+        cause: new Error("down"),
+      },
+    ]);
+  });
+
+  it("aRedrawThatThrowsIsLoggedOnceNotOnEveryLookup", async () => {
+    const s = setup();
+    s.state.trafficChanged = () => {
+      throw new Error("redraw");
+    };
+    for (const host of ["a.example.com", "b.example.com", "c.example.com"]) {
+      checked(s.store(), host, "low", 1);
+    }
+    await s.clock.advance(3000);
+    expect(s.lookedUp()).toHaveLength(3);
+    expect(s.redraws).toHaveLength(3);
+    expect(s.logs).toEqual([
+      {
+        message: "Hirdman Radar: the Traffic column could not be redrawn",
+        cause: new Error("redraw"),
+      },
+    ]);
+  });
+
+  it("a closed hook looks up and marks nothing", async () => {
+    const s = setup();
+    s.hook.close();
+    checked(s.store(), "a.example.com", "low", 1);
+    s.deliver({ host: "a.example.com" });
+    await s.clock.advance(MIN);
+    expect(s.lookedUp()).toEqual([]);
+    expect(s.hook.traffic(P1, "a.example.com")).toBeUndefined();
+    expect(s.hook.stats().responses).toBe(1);
+  });
+});
+
+// not ported: theTimerTicksEvery30SecondsUntilClosed (Burp's start() and running() on its shared timer; here the timer
+// starts with the hook, see "the history walk runs every 30 s until the hook is closed")
+// not ported: theUsersColourStaysAndANoteIsAddedOnce (Burp's notes; the plugin writes no notes in Caido, and the user's
+// colour is kept, see "the walk leaves a colour the user set")
+describe("the history walk", () => {
+  it("oneWalkMarksTheQueuedHostsAndKeepsNothing", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    checked(s.store(), "mail.example.com", "medium", 0);
+    const vpn = s.fake.pair({ host: "VPN.example.com" });
+    const mail = s.fake.pair({ host: "mail.example.com" });
+    const other = s.fake.pair({ host: "www.example.org" });
+    await s.ticks();
+    expect(s.walked()).toEqual(["vpn.example.com", "mail.example.com"]);
+    expect(s.fake.colors.get(vpn.id)).toBe(HIGHLIGHT_HIGH);
+    expect(s.fake.colors.get(mail.id)).toBe(HIGHLIGHT_MEDIUM);
+    expect(s.fake.colors.get(other.id)).toBe("");
+  });
+
+  it("the walk leaves a colour the user set", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    const had = s.fake.pair({ host: "vpn.example.com" });
+    const green = s.fake.pair({ host: "vpn.example.com", color: GREEN });
+    await s.ticks();
+    expect(s.fake.writes).toEqual([{ id: had.id, color: HIGHLIGHT_HIGH }]);
+    expect(s.fake.colors.get(green.id)).toBe(GREEN);
+  });
+
+  it("a walk reads a large history page by page", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    const ids = Array.from(
+      { length: HISTORY_PAGE + 1 },
+      () => s.fake.pair({ host: "vpn.example.com" }).id,
+    );
+    await s.ticks();
+    expect(s.walked()).toEqual(["vpn.example.com", "vpn.example.com"]);
+    expect(s.fake.writes.map((w) => w.id)).toEqual(ids);
+  });
+
+  it("turned off during a walk, the rest of the history is left alone", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    const ids = Array.from(
+      { length: HISTORY_PAGE + 1 },
+      () => s.fake.pair({ host: "vpn.example.com" }).id,
+    );
+    s.fake.duringRead = (id) => {
+      if (id === ids[HISTORY_PAGE - 1]) {
+        s.state.options = { ...s.state.options, highlight: false };
+      }
+    };
+    await s.ticks();
+    // The request being coloured when the setting went off is finished; no later page is read.
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+    expect(s.fake.writes).toHaveLength(HISTORY_PAGE);
+  });
+
+  it("nothingQueuedMeansNoWalk", async () => {
+    const s = setup({ highlight: true });
+    await s.ticks();
+    checked(s.store(), "low.example.com", "low", 0);
+    checked(s.store(), "clean.example.com", undefined, 0);
+    await s.ticks();
+    expect(s.walked()).toEqual([]);
+  });
+
+  it("aBatchIsWalkedOnceAndNotAgain", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks(2);
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+  });
+
+  it("hostsCheckedWhileTheSettingIsOffAreNotCollected", async () => {
+    const s = setup({ highlight: false });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    s.state.options = { ...s.state.options, highlight: true };
+    await s.ticks();
+    expect(s.walked()).toEqual([]);
+  });
+
+  it("turnedOffBeforeTheWalkDropsTheBatch", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    s.state.options = { ...s.state.options, highlight: false };
+    await s.ticks();
+    s.state.options = { ...s.state.options, highlight: true };
+    await s.ticks();
+    expect(s.walked()).toEqual([]);
+  });
+
+  it("aHostWhoseRiskFellIsLeftAlone", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    checked(s.store(), "vpn.example.com", undefined, 0);
+    const m = s.fake.pair({ host: "vpn.example.com" });
+    await s.ticks();
+    expect(s.fake.colors.get(m.id)).toBe("");
+    expect(s.fake.writes).toEqual([]);
+  });
+
+  it("anItemThatCannotBeReadIsSkippedAndLoggedOnce", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    checked(s.store(), "mail.example.com", "high", 2);
+    const broken = [
+      s.fake.pair({ host: "mail.example.com" }),
+      s.fake.pair({ host: "mail.example.com" }),
+    ];
+    for (const b of broken) s.fake.unreadable.add(b.id);
+    const ok = s.fake.pair({ host: "vpn.example.com" });
+    await s.ticks();
+    expect(messages(s.logs)).toEqual([
+      "Hirdman Radar: HTTP History marks skipped an item",
+    ]);
+    expect(s.fake.colors.get(ok.id)).toBe(HIGHLIGHT_HIGH);
+  });
+
+  it("the history walk runs every 30 s until the hook is closed", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.clock.advance(29_000);
+    await s.drain();
+    expect(s.walked()).toEqual([]);
+    await s.clock.advance(1000);
+    await s.drain();
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+    s.hook.close();
+    checked(s.store(), "mail.example.com", "high", 2);
+    await s.ticks(2);
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+  });
+
+  it("aClosedCopyCollectsNothing", async () => {
+    const s = setup({ highlight: true });
+    s.hook.close();
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks();
+    expect(s.walked()).toEqual([]);
+  });
+
+  it("aSlowWalkMakesTheNextOneWaitFiveMinutes", async () => {
+    const s = setup({ highlight: true });
+    s.fake.duringQuery = (first) => {
+      if (first === HISTORY_PAGE) s.clock.jump(301);
+    };
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks();
+    checked(s.store(), "mail.example.com", "high", 2);
+    await s.ticks();
+    expect(s.walked(), "30 s is too soon after a slow walk").toEqual([
+      "vpn.example.com",
+    ]);
+    await s.ticks(9);
+    expect(s.walked()).toEqual(["vpn.example.com", "mail.example.com"]);
+  });
+
+  it("aFastWalkIsFollowedAfter30Seconds", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks();
+    checked(s.store(), "mail.example.com", "high", 2);
+    await s.clock.advance(29_000);
+    await s.drain();
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+    await s.clock.advance(2000);
+    await s.drain();
+    expect(s.walked()).toEqual(["vpn.example.com", "mail.example.com"]);
+  });
+
+  it("aClosedMarkerStopsAWalkInProgress", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    const first = s.fake.pair({ host: "vpn.example.com" });
+    const later = s.fake.pair({ host: "vpn.example.com" });
+    // The unload comes while the walk goes through the requests.
+    s.fake.duringRead = (id) => {
+      if (id === first.id) s.hook.close();
+    };
+    await s.ticks();
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+    expect(s.fake.colors.get(later.id), "requests after the unload").toBe("");
+  });
+
+  it("aNegativeClockDoesNotBlockTheFirstWalk", async () => {
+    const s = setup({ highlight: true }, -5_000_000_000_000);
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks();
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+  });
+
+  it("aFastWalkRepeatsOnTheNextTick", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    await s.ticks();
+    checked(s.store(), "mail.example.com", "high", 2);
+    await s.ticks();
+    expect(s.walked(), "every 30 s, not every 60 s").toEqual([
+      "vpn.example.com",
+      "mail.example.com",
+    ]);
+  });
+
+  it("the walk colours only in the project its host was checked in", async () => {
+    const s = setup({ highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 2);
+    const item = s.fake.pair({ host: "vpn.example.com" });
+    // Another project is open at the tick: its own batch is empty, and this one waits.
+    s.fake.current = P2;
+    await s.ticks();
+    expect(s.walked()).toEqual([]);
+    s.fake.current = P1;
+    // The project changes while the page is read: nothing of it is coloured.
+    s.fake.duringQuery = (first) => {
+      if (first === HISTORY_PAGE) s.fake.current = P2;
+    };
+    await s.ticks();
+    expect(s.walked()).toEqual(["vpn.example.com"]);
+    expect(s.fake.calls.filter((c) => c.startsWith("read"))).toEqual([]);
+    expect(s.fake.colors.get(item.id)).toBe("");
+  });
+});
+
 describe("HistoryMarks", () => {
-  it("trafficFor finds the hosts Caido holds answered requests for", async () => {
+  it("theSiteMapLookupAsksOnlyForTheHostAndLoadsItemsOfIt", async () => {
     const fake = new FakeTrafficSdk(P1);
-    fake.pair({ host: "a.example.com" });
-    fake.record("b.example.com");
+    // Java's site map URLs, as Caido keeps them: by host and path, with or without a response.
+    fake.pair({ host: "other.example.com", path: "/" });
+    fake.record("a.example.com", "/");
+    fake.record("a.example.com", "/x");
+    fake.pair({ host: "a.example.com", path: "/login" });
+    fake.pair({ host: "aa.example.com", path: "/" });
+    fake.pair({ host: "a.example.com", path: "/b" });
     const marks = new HistoryMarks(fake.sdk);
-    expect(
-      await marks.trafficFor([
-        "a.example.com",
-        "b.example.com",
-        "c.example.com",
-        "A.example.com",
-        'x"y',
-      ]),
-    ).toEqual(new Set(["a.example.com"]));
+    expect(await marks.hasTraffic("a.example.com", P1)).toBe(true);
+    // The plugin's own entry has no response, and the next items have none either; Caido filters them out on its
+    // side, where Burp loaded them on the way, so only the item with a response is loaded and the host is settled.
     expect(fake.calls).toEqual([
       'query req.host.eq:"a.example.com" and resp.code.gt:0 first 1',
-      'query req.host.eq:"b.example.com" and resp.code.gt:0 first 1',
-      'query req.host.eq:"c.example.com" and resp.code.gt:0 first 1',
     ]);
+    expect(fake.loaded).toEqual(["a.example.com /login"]);
+    expect(
+      await new HistoryMarks(new FakeTrafficSdk(P1).sdk).hasTraffic(
+        "a.example.com",
+        P1,
+      ),
+    ).toBe(false);
+  });
+
+  it("hasTraffic asks nothing for another project or an odd name, and drops an answer the switch overtook", async () => {
+    const fake = new FakeTrafficSdk(P1);
+    fake.pair({ host: "a.example.com" });
+    const marks = new HistoryMarks(fake.sdk);
+    expect(await marks.hasTraffic("a.example.com", P2)).toBeUndefined();
+    expect(await marks.hasTraffic("A.example.com", P1)).toBe(false);
+    expect(await marks.hasTraffic('x"y', P1)).toBe(false);
+    expect(fake.calls).toEqual([]);
+    fake.duringQuery = () => {
+      fake.current = P2;
+    };
+    expect(await marks.hasTraffic("a.example.com", P1)).toBeUndefined();
+  });
+
+  it("requestsOf pages through a host's answered requests in its own project", async () => {
+    const fake = new FakeTrafficSdk(P1);
+    const ids = Array.from(
+      { length: HISTORY_PAGE + 1 },
+      () => fake.pair({ host: "a.example.com" }).id,
+    );
+    fake.pair({ host: "b.example.com" });
+    fake.record("a.example.com");
+    const marks = new HistoryMarks(fake.sdk);
+    const first = await marks.requestsOf("a.example.com", P1, undefined);
+    expect(first?.ids).toEqual(ids.slice(0, HISTORY_PAGE));
+    expect(first?.next).toBeDefined();
+    const second = await marks.requestsOf("a.example.com", P1, first?.next);
+    expect(second).toEqual({ ids: ids.slice(HISTORY_PAGE), next: undefined });
+    expect(fake.calls).toEqual([
+      `query req.host.eq:"a.example.com" and resp.code.gt:0 first ${String(HISTORY_PAGE)}`,
+      `query req.host.eq:"a.example.com" and resp.code.gt:0 first ${String(HISTORY_PAGE)}`,
+    ]);
+    expect(
+      await marks.requestsOf("a.example.com", P2, undefined),
+    ).toBeUndefined();
+    expect(await marks.requestsOf('x"y', P1, undefined)).toEqual({
+      ids: [],
+      next: undefined,
+    });
+    expect(fake.calls).toHaveLength(2);
+    // A switch while the page is read: the page is another project's.
+    fake.duringQuery = () => {
+      fake.current = P2;
+    };
+    expect(
+      await marks.requestsOf("a.example.com", P1, undefined),
+    ).toBeUndefined();
   });
 
   it("color leaves a request of another project, a gone request and a user colour alone", async () => {

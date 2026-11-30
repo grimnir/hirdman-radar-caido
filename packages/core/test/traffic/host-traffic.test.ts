@@ -174,6 +174,43 @@ describe("HostTraffic", () => {
     expect(traffic.traffic("b.example.com")).toBe(false);
   });
 
-  // not ported: theSiteMapLookupAsksOnlyForTheHostAndLoadsItemsOfIt, anItemThatCannotBeReadDoesNotEndTheWalkAndAClosedWatcherStopsIt
-  // (Burp's SiteMap and its node filter), aRedrawThatThrowsIsLoggedOnceNotOnEveryLookup (RepeatedFailure log plumbing)
+  it("an asynchronous lookup takes its host with next and answers with record", () => {
+    const s = setup();
+    expect(
+      s.traffic.lookUp(["a.example.com", "b.example.com", "c.example.com"]),
+    ).toBe(true);
+    const a = s.traffic.next();
+    expect(a).toBe("a.example.com");
+    // Traffic that comes while the lookup is out wins over its answer, and the queue is not scheduled twice.
+    s.traffic.seen("a.example.com");
+    expect(s.traffic.lookUp(["a.example.com"])).toBe(false);
+    expect(s.traffic.record("a.example.com", false, 5)).toEqual({
+      delayMs: HostTraffic.PAUSE_MS,
+      errors: [],
+    });
+    expect(s.traffic.traffic("a.example.com")).toBe(true);
+    // A lookup that failed, or was not made, leaves its host unknown and the pause as it was.
+    expect(s.traffic.next()).toBe("b.example.com");
+    expect(s.traffic.record("b.example.com", undefined, 999).delayMs).toBe(
+      HostTraffic.PAUSE_MS,
+    );
+    expect(s.traffic.traffic("b.example.com")).toBeUndefined();
+    expect(s.traffic.next()).toBe("c.example.com");
+    expect(s.traffic.record("c.example.com", false, 301)).toEqual({
+      delayMs: undefined,
+      errors: [],
+    });
+    expect(s.traffic.traffic("c.example.com")).toBe(false);
+    expect(s.traffic.next()).toBeUndefined();
+    // Nothing is on its way, so the next host gets a step of its own.
+    expect(s.traffic.lookUp(["b.example.com"])).toBe(true);
+    expect(s.traffic.next()).toBe("b.example.com");
+    expect(s.traffic.record("b.example.com", true, 0).delayMs).toBeUndefined();
+    // The traffic, then each answer: a redraw per answer, as in step.
+    expect(s.changes()).toBe(4);
+  });
+
+  // not ported: anItemThatCannotBeReadDoesNotEndTheWalkAndAClosedWatcherStopsIt (Burp's SiteMap node filter; Caido filters
+  // by host on its side and hands back one answered item, see theSiteMapLookupAsksOnlyForTheHostAndLoadsItemsOfIt in
+  // backend/test/caido/traffic-hook.test.ts, which also ports aRedrawThatThrowsIsLoggedOnceNotOnEveryLookup)
 });

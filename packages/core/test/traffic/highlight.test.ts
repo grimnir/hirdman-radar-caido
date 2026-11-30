@@ -151,8 +151,9 @@ describe("highlightMark", () => {
     expect(highlightMark(r, once?.notes, HIGHLIGHT_HIGH)).toBeUndefined();
   });
 
-  // not ported: aResponseThatCannotBeReadPassesAndIsLoggedOnce, responsesToTheBrowserPassUnchanged, offLeavesEverythingAlone
-  // (Montoya handler plumbing and the Burp error log; the Caido adapter reads the setting and never calls these when it is off)
+  // aResponseThatCannotBeReadPassesAndIsLoggedOnce and offLeavesEverythingAlone are ported with the Caido hook, in
+  // backend/test/caido/traffic-hook.test.ts.
+  // not ported: responsesToTheBrowserPassUnchanged (Montoya's handler return value; Caido's hook cannot change a response)
 });
 
 describe("HistoryMarks", () => {
@@ -259,7 +260,7 @@ describe("HistoryMarks", () => {
     expect(marks.next(-5_000_000_000_000, true)).toBeDefined();
   });
 
-  // not ported: oneWalkMarksTheQueuedHostsAndKeepsNothing's filter that returns false, anItemThatCannotBeReadIsSkippedAndLoggedOnce,
-  // theTimerTicksEvery30SecondsUntilClosed, aClosedMarkerStopsAWalkInProgress (Burp's ProxyHistoryFilter, the shared timer and
-  // the Burp thread; the marking of one item is highlightMark above)
+  // The walk itself (oneWalkMarksTheQueuedHostsAndKeepsNothing, anItemThatCannotBeReadIsSkippedAndLoggedOnce,
+  // aClosedMarkerStopsAWalkInProgress, and this block's cases end to end) is ported with the Caido hook, in
+  // backend/test/caido/traffic-hook.test.ts, which also says why theTimerTicksEvery30SecondsUntilClosed is not ported.
 });

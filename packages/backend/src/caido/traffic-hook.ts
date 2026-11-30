@@ -18,19 +18,16 @@ import type { Log } from "../storage/db";
 import type { BackendSDK } from "../types";
 
 import { HistoryMarks, type HistorySdk } from "./history";
-
-/** Queued steps run in order, at most this many per tick of the clock, so Caido's own work goes on between them. */
-export const STEPS_PER_TICK = 50;
-/** Steps waiting beyond this many are dropped: under a burst the scope tests and colours of the excess are skipped. */
-export const MAX_WAITING_STEPS = 10_000;
+import { seenResponse } from "./seen-response";
+import { Steps } from "./steps";
+import { TrafficMarks } from "./traffic-marks";
 
 const REQUEST_SKIPPED = "Hirdman Radar: traffic check skipped a request";
 const RESPONSE_SKIPPED = "Hirdman Radar: login page check skipped a response";
 const HIGHLIGHT_SKIPPED =
   "Hirdman Radar: HTTP History highlight skipped a response";
 const CHECK_FAILED = "Hirdman Radar: traffic check failed";
-const FELL_BEHIND =
-  "Hirdman Radar: the traffic work fell behind and skipped some responses";
+const PROJECT_SKIPPED = "Hirdman Radar: traffic check skipped a project change";
 
 /** The part of Caido's SDK the hook uses. */
 interface TrafficSdk extends HistorySdk {
@@ -58,8 +55,11 @@ interface TrafficHookDeps {
   onLogin(host: string, page: LoginPage, requestId: string): void;
   /** Names found under a table domain, already added to the table as Found rows seen in responses. */
   onHarvest(domain: string, hosts: string[]): void;
-  /** Every response's host, whatever the settings, for the Traffic column (HostTraffic.seen of the project's table). */
-  onHost(projectId: string, host: string): void;
+  /**
+   * A Traffic column flag of the project's table changed, so the table is redrawn. Every response's host can change one,
+   * so this runs on the proxy's path and must be cheap.
+   */
+  trafficChanged(projectId: string): void;
   readonly log: Log;
   readonly clock: Clock;
 }
@@ -72,119 +72,14 @@ interface TrafficStats {
   readonly maxMs: number;
 }
 
-/** A step and the log line its failure gets. */
-interface Step {
-  readonly run: () => Promise<void>;
-  readonly failure: string;
-}
-
-/**
- * Work the handler hands on: a queue run in order on the microtask queue, at most STEPS_PER_TICK steps per tick of the
- * clock, so the proxy is never held up by it.
- */
-class Steps {
-  private readonly waiting: Step[] = [];
-  private running = false;
-
-  constructor(
-    private readonly clock: Clock,
-    private readonly failed: (failure: string, cause: unknown) => void,
-  ) {}
-
-  add(failure: string, run: () => Promise<void>): void {
-    if (this.waiting.length >= MAX_WAITING_STEPS) {
-      this.failed(FELL_BEHIND, undefined);
-      return;
-    }
-    this.waiting.push({ run, failure });
-    if (this.running) return;
-    this.running = true;
-    // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
-    void Promise.resolve().then(() => this.work());
-  }
-
-  private async work(): Promise<void> {
-    try {
-      let done = 0;
-      for (
-        let step = this.waiting.shift();
-        step !== undefined;
-        step = this.waiting.shift()
-      ) {
-        try {
-          await step.run();
-        } catch (e) {
-          this.failed(step.failure, e);
-        }
-        if (++done >= STEPS_PER_TICK && this.waiting.length > 0) {
-          done = 0;
-          await this.clock.sleep(0);
-        }
-      }
-    } finally {
-      this.running = false;
-    }
-  }
-}
-
-/** A value read once, when first asked for. */
-function lazy<T>(get: () => T): () => T {
-  let read = false;
-  let value: T | undefined;
-  return () => {
-    if (!read) {
-      value = get();
-      read = true;
-    }
-    return value as T;
-  };
-}
-
-/**
- * The response as core's decisions read it. Only the host is read up front; everything else is read from Caido when a
- * decision asks for it, and the body only when one needs the body.
- */
-function seenResponse(
-  request: Request,
-  response: Response,
-  host: string,
-): SeenResponse {
-  const body = lazy(() => response.getBody());
-  const contentType = lazy(() => response.getHeader("Content-Type")?.[0]);
-  const headerNames = lazy(() => Object.keys(response.getHeaders()));
-  return {
-    host,
-    get port() {
-      return request.getPort();
-    },
-    get tls() {
-      return request.getTls();
-    },
-    get method() {
-      return request.getMethod();
-    },
-    // Caido keeps the query apart from the path.
-    get path() {
-      return request.getPath();
-    },
-    get status() {
-      return response.getCode();
-    },
-    headers: (name) => response.getHeader(name)?.[0],
-    get headerNames() {
-      return headerNames();
-    },
-    get contentType() {
-      return contentType();
-    },
-    get bodyLength() {
-      return body()?.length ?? 0;
-    },
-    bodyStart: () => body()?.toRaw() ?? new Uint8Array(0),
-    get requestId() {
-      return request.getId();
-    },
-  };
+interface TrafficHook {
+  stats(): TrafficStats;
+  /** The Traffic column of a host of the project's table: true with traffic, false without, undefined while not known. */
+  traffic(projectId: string, host: string): boolean | undefined;
+  /** The project's saved results are in: its hosts with leaks are looked up, as after a project change. */
+  loaded(projectId: string): void;
+  /** Unload: no more lookups, walks, colours or traffic checks; later responses are left alone. */
+  close(): void;
 }
 
 /** The clock the handler is timed with: performance.now where the runtime has it (Caido's types do not say), else Date. */
@@ -202,25 +97,45 @@ interface Watches {
 }
 
 /**
- * Watches the responses Caido's proxy passes, port of the Caido side of Java's TrafficWatcher, LoginWatch, HostHarvest
- * and ProxyHighlight wiring. The handler does nothing without an open project and its own work is synchronous over
- * cheap getters, with the body read only when a decision needs it. The scope test, the colour write and their Caido
- * calls are queued (see Steps). Nothing is sent to any target and no response is changed; only the traffic check sends
- * host names to the radar server, through the job queue, and never for a Private project.
+ * Watches the responses Caido's proxy passes, port of the Caido side of Java's TrafficWatcher, LoginWatch, HostHarvest,
+ * ProxyHighlight, HistoryMarks and HostTraffic wiring. The handler does nothing without an open project and its own work
+ * is synchronous over cheap getters, with the body read only when a decision needs it. The scope test, the colour write,
+ * the Traffic column lookups and their Caido calls are queued (see Steps); the history walk runs on the clock (see
+ * TrafficMarks). Nothing is sent to any target and no response is changed; only the traffic check sends host names to
+ * the radar server, through the job queue, and never for a Private project.
  */
 export function installTrafficHook(
   sdk: TrafficSdk,
   deps: TrafficHookDeps,
-): { stats(): TrafficStats } {
+): TrafficHook {
   const logged = new Set<string>();
   /** A failure on the proxy's path is logged once, as Burp did: it would come back on every response. */
   const logOnce = (message: string, cause: unknown): void => {
     if (logged.has(message)) return;
     logged.add(message);
-    deps.log(message, cause);
+    try {
+      deps.log(message, cause);
+    } catch {
+      // A log that throws must not reach Caido's thread.
+    }
   };
   const steps = new Steps(deps.clock, logOnce);
   const marks = new HistoryMarks(sdk);
+  const trafficMarks = new TrafficMarks({
+    storeFor: (id) => deps.storeFor(id),
+    currentProjectId: () => deps.currentProjectId(),
+    options: () => deps.options(),
+    isPrivate: (id) => deps.isPrivate(id),
+    trafficChanged: (id) => {
+      deps.trafficChanged(id);
+    },
+    clock: deps.clock,
+    steps,
+    marks,
+    logOnce,
+  });
+  let closed = false;
+  let batcher: NewHostBatcher | undefined;
   const watches = new WeakMap<ResultStore, Watches>();
   const watchesOf = (store: ResultStore): Watches => {
     let w = watches.get(store);
@@ -258,8 +173,8 @@ export function installTrafficHook(
           : undefined,
     },
     project,
-    (flush, tick) =>
-      new NewHostBatcher(deps.clock, flush, {
+    (flush, tick) => {
+      batcher = new NewHostBatcher(deps.clock, flush, {
         serverHost: () => serverHost(deps.options()),
         onError: (e) => {
           deps.log(CHECK_FAILED, e);
@@ -269,7 +184,9 @@ export function installTrafficHook(
           // Before the drain: a batch of a project that was left, or went Private, is dropped here.
           follow();
         },
-      }),
+      });
+      return batcher;
+    },
   );
 
   /**
@@ -279,18 +196,32 @@ export function installTrafficHook(
   function follow(): void {
     const open = deps.currentProjectId() ?? "";
     const isPrivate = open !== "" && deps.isPrivate(open);
-    if (open !== project || (isPrivate && !wasPrivate)) {
+    const changed = open !== project;
+    if (changed || (isPrivate && !wasPrivate)) {
       project = open;
       generation++;
       asking.clear();
       watcher.reset(open);
     }
+    const unPrivate = wasPrivate && !isPrivate;
     wasPrivate = isPrivate;
+    // The Traffic column lookups skipped while the project was closed or Private are made now.
+    if (open !== "" && !isPrivate && (changed || unPrivate)) {
+      trafficMarks.reopened(open);
+    }
   }
 
-  if (project !== "") watcher.reset(project);
+  if (project !== "") {
+    watcher.reset(project);
+    if (!wasPrivate) trafficMarks.reopened(project);
+  }
   sdk.events.onProjectChange(() => {
-    follow();
+    try {
+      follow();
+    } catch (e) {
+      // Caido's own thread: never throw back.
+      logOnce(PROJECT_SKIPPED, e);
+    }
   });
 
   /** Queues the scope test of a host whose answer the traffic check wants; only an in-scope answer is noted. */
@@ -298,7 +229,7 @@ export function installTrafficHook(
     if (asking.has(host) || !watcher.wantsScope(host)) return;
     asking.add(host);
     const asked = generation;
-    steps.add(REQUEST_SKIPPED, async () => {
+    const queued = steps.add(REQUEST_SKIPPED, async () => {
       try {
         const inScope = await deps.inScope(request);
         // A reset since (another project, or Private ticked): the answer belongs to what was dropped.
@@ -309,6 +240,8 @@ export function installTrafficHook(
         if (asked === generation) asking.delete(host);
       }
     });
+    // Dropped under a burst: the host is asked again with its next response.
+    if (!queued) asking.delete(host);
   }
 
   /** Login pages and, when its setting is on, names under the table's domains; both only read what Caido has. */
@@ -363,6 +296,7 @@ export function installTrafficHook(
   }
 
   function handle(request: Request, response: Response): void {
+    if (closed) return;
     const projectId = deps.currentProjectId();
     if (projectId === undefined) return;
     follow();
@@ -371,7 +305,8 @@ export function installTrafficHook(
     const options = deps.options();
     const store = deps.storeFor(projectId);
     try {
-      deps.onHost(projectId, host);
+      // Every response's host, whatever the settings: the Traffic column marks it.
+      trafficMarks.seen(projectId, host);
     } catch (e) {
       logOnce(REQUEST_SKIPPED, e);
     }
@@ -411,5 +346,14 @@ export function installTrafficHook(
 
   return {
     stats: () => ({ responses, handlerMs, maxMs }),
+    traffic: (projectId, host) => trafficMarks.traffic(projectId, host),
+    loaded: (projectId) => {
+      if (!deps.isPrivate(projectId)) trafficMarks.reopened(projectId);
+    },
+    close: () => {
+      closed = true;
+      trafficMarks.close();
+      batcher?.close();
+    },
   };
 }
