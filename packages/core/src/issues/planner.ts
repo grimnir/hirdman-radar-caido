@@ -28,8 +28,11 @@ export interface PlannedFinding {
   readonly description: string;
   readonly severity: Risk;
   readonly loginPage: boolean;
-  /** The login page finding only: the path the page was noted at, which the caller finds the stored request by. */
-  readonly loginPath?: string | undefined;
+  /**
+   * The login page finding only: the page as the traffic noted it. The caller finds the stored request that still shows
+   * this same page (kind, label and path), as Burp's LoginLookup did.
+   */
+  readonly login?: LoginPage | undefined;
 }
 
 /** Finding kinds of the server contract, with the plugin's own name and severity; other kinds get no finding. */
@@ -148,7 +151,7 @@ function loginFinding(
     }),
     severity: "LOW",
     loginPage: true,
-    loginPath: login.path,
+    login,
   };
 }
 

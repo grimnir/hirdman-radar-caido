@@ -1,8 +1,6 @@
 import type { GraphQLResponse, GraphQLSDK } from "caido:utils";
 import { normalize } from "core";
 
-import type { Log } from "../storage/db";
-
 // The shapes below were read from Caido 0.60.0's GraphQL schema (introspection of a local caido-cli): createRequest is
 // the mutation of spike 5; findings has a reporter filter that matches one reporter only, so the counts of other
 // reporters read every finding of the project, a page at a time.
@@ -18,6 +16,8 @@ const MAX_PAGES = 200;
 const TOO_MANY_FINDINGS = `Hirdman Radar: the project holds more findings than the plugin reads (${String(MAX_PAGES * 500)}), the rest were left out of the counts`;
 const ODD_FINDINGS = (n: number): string =>
   `Hirdman Radar: ${String(n)} findings from Caido could not be read and were left out of the counts`;
+const NO_CURSOR =
+  "Hirdman Radar: Caido's list of findings said it goes on but gave no place to go on from, the rest were left out of the counts";
 
 const BASE64 =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -116,15 +116,26 @@ function nodeOf(v: unknown): FindingNode | undefined {
   return { id, host, reporter, hidden };
 }
 
+/** What a read of the list left out, by kind, with the line that says so. */
+export interface LeftOut {
+  readonly kind: "unreadable" | "too-many" | "no-cursor";
+  readonly line: string;
+}
+
+/** The findings read, and what was left out: nodes that do not read, a list longer than the plugin reads. */
+interface FindingList {
+  readonly nodes: readonly FindingNode[];
+  readonly leftOut: readonly LeftOut[];
+}
+
 /**
- * Every finding of the current project, by any reporter. Nodes that do not read are left out and logged in one line;
- * a list longer than the plugin reads is cut and logged.
+ * Every finding of the current project, by any reporter. Nodes that do not read are left out, a list longer than the
+ * plugin reads is cut, and a list that says it goes on without a cursor ends there; each is named in `leftOut` for the
+ * caller to log.
  */
-export async function findingNodes(
-  gql: GraphQLSDK,
-  log: Log,
-): Promise<FindingNode[]> {
+export async function findingNodes(gql: GraphQLSDK): Promise<FindingList> {
   const out: FindingNode[] = [];
+  const leftOut: LeftOut[] = [];
   let after: string | undefined;
   let odd = 0;
   let more = false;
@@ -145,13 +156,18 @@ export async function findingNodes(
       else out.push(node);
     }
     const next = info["endCursor"];
-    more = info["hasNextPage"] === true && typeof next === "string";
-    if (typeof next !== "string" || !more) break;
+    more = info["hasNextPage"] === true;
+    if (!more) break;
+    if (typeof next !== "string") {
+      leftOut.push({ kind: "no-cursor", line: NO_CURSOR });
+      more = false;
+      break;
+    }
     after = next;
   }
-  if (odd > 0) log(ODD_FINDINGS(odd));
-  if (more) log(TOO_MANY_FINDINGS);
-  return out;
+  if (odd > 0) leftOut.unshift({ kind: "unreadable", line: ODD_FINDINGS(odd) });
+  if (more) leftOut.push({ kind: "too-many", line: TOO_MANY_FINDINGS });
+  return { nodes: out, leftOut };
 }
 
 /** The ids of every project Caido lists. */

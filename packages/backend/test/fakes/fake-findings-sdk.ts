@@ -8,14 +8,47 @@ import type {
   Request,
   RequestsConnection,
   RequestsQuery,
+  Response,
 } from "caido:utils";
+
+/** A stored response: its status, its headers by name and its body. */
+interface StoredResponse {
+  readonly code: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+  /** The body length Caido states, when a test needs one the body does not have. */
+  readonly length?: number;
+}
+
+/** A response with the status, the Content-Type and the body given. */
+export function page(
+  code: number,
+  contentType: string,
+  body = "",
+  headers: Readonly<Record<string, string>> = {},
+): StoredResponse {
+  return { code, headers: { "Content-Type": contentType, ...headers }, body };
+}
 
 /** A request in the fake project: real traffic, or a record the plugin made with createRequest. */
 interface StoredRequest {
   readonly id: string;
+  /** Caido stores the host in lower case (checked on caido-cli). */
   readonly host: string;
+  readonly method: string;
+  /** Without the query, as Caido keeps it. */
   readonly path: string;
+  readonly query: string;
   readonly source: string;
+  readonly response: StoredResponse | undefined;
+}
+
+/** What traffic() stores besides the host and path. */
+interface TrafficSpec {
+  readonly method?: string;
+  readonly response?: StoredResponse;
+  /** A request that got no response. */
+  readonly noResponse?: boolean;
 }
 
 /** A finding in the fake project, by any reporter. */
@@ -36,8 +69,32 @@ function requestOf(r: StoredRequest): Request {
   return {
     getId: () => r.id,
     getHost: () => r.host,
+    getMethod: () => r.method,
     getPath: () => r.path,
+    getQuery: () => r.query,
   } as unknown as Request;
+}
+
+/** Caido's Response over a stored one; `read` is told each time the body's bytes are taken. */
+function responseOf(r: StoredResponse, read: () => void): Response {
+  const header = (name: string): string[] | undefined => {
+    const found = Object.keys(r.headers).find(
+      (n) => n.toLowerCase() === name.toLowerCase(),
+    );
+    return found === undefined ? undefined : [r.headers[found] ?? ""];
+  };
+  const bytes = Uint8Array.from(Buffer.from(r.body, "latin1"));
+  return {
+    getCode: () => r.code,
+    getHeader: header,
+    getBody: () => ({
+      length: r.length ?? bytes.length,
+      toRaw: () => {
+        read();
+        return bytes;
+      },
+    }),
+  } as unknown as Response;
 }
 
 function findingOf(f: StoredFinding): Finding {
@@ -53,7 +110,7 @@ function findingOf(f: StoredFinding): Finding {
 
 const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const FILTER = new RegExp(
-  String.raw`^req\.host\.eq:${QUOTED}(?: and req\.path\.like:${QUOTED})?$`,
+  String.raw`^req\.host\.eq:${QUOTED}(?: and req\.method\.eq:${QUOTED} and resp\.code\.gt:0)?(?: and req\.path\.like:${QUOTED})?$`,
 );
 
 function unquote(s: string | undefined): string | undefined {
@@ -61,21 +118,25 @@ function unquote(s: string | undefined): string | undefined {
 }
 
 /**
- * What a filter the plugin writes asks for: req.host.eq:"<host>", optionally followed by and req.path.like:"<prefix>%",
- * which matches a path starting with the prefix, case ignored, as Caido's like does.
+ * What a filter the plugin writes asks for: req.host.eq:"<host>"; optionally and req.method.eq:"<method>" and
+ * resp.code.gt:0, which keeps requests of that method with a response; optionally and req.path.like:"<prefix>%", which
+ * matches a path starting with the prefix, case ignored. Caido reads them so (checked on caido-cli).
  */
 function matcher(filter: string): (r: StoredRequest) => boolean {
   const m = FILTER.exec(filter);
   if (m === null)
     throw new Error(`the fake does not read the filter ${filter}`);
   const host = unquote(m[1]);
-  const like = unquote(m[2]);
+  const method = unquote(m[2]);
+  const like = unquote(m[3]);
   if (like !== undefined && !like.endsWith("%")) {
     throw new Error(`the fake reads only prefix likes: ${like}`);
   }
   const prefix = like?.slice(0, -1).toLowerCase();
   return (r) =>
     r.host === host &&
+    (method === undefined ||
+      (r.method === method && r.response !== undefined)) &&
     (prefix === undefined || r.path.toLowerCase().startsWith(prefix));
 }
 
@@ -105,6 +166,10 @@ export class FakeFindingsSdk {
   duringQuery: (filter: string) => void = () => undefined;
   /** Runs inside findings.get, before it answers. */
   duringGet: (dedupeKey: string) => void = () => undefined;
+  /** Whether the findings list answers hasNextPage without a cursor to go on from. */
+  noCursor = false;
+  /** How many times a response body's bytes were taken. */
+  bodyReads = 0;
   /** Runs inside findings.create, before the finding is stored. */
   duringCreate: (spec: FindingSpec) => Promise<void> | void = () => undefined;
   private nextRequest = 1;
@@ -114,11 +179,37 @@ export class FakeFindingsSdk {
     this.current = current;
   }
 
-  /** A request to the host as the proxy stored it; returns its id. */
-  traffic(host: string, path = "/app"): string {
+  /**
+   * A request to the host as the proxy stored it, a GET answered with a small HTML page unless the spec says otherwise;
+   * a query in the path is kept apart, as Caido does. Returns its id.
+   */
+  traffic(host: string, path = "/app", spec: TrafficSpec = {}): string {
     const id = String(this.nextRequest++);
-    this.requests.push({ id, host, path, source: "INTERCEPT" });
+    const at = path.indexOf("?");
+    this.requests.push({
+      id,
+      host: host.toLowerCase(),
+      method: spec.method ?? "GET",
+      path: at < 0 ? path : path.slice(0, at),
+      query: at < 0 ? "" : path.slice(at + 1),
+      source: "INTERCEPT",
+      response:
+        spec.noResponse === true
+          ? undefined
+          : (spec.response ?? page(200, "text/html", "<p>hello</p>")),
+    });
     return id;
+  }
+
+  /** The response part of a query item or a get answer: none when the request got no response. */
+  private responseOf(r: StoredRequest): { readonly response?: Response } {
+    return r.response === undefined
+      ? {}
+      : {
+          response: responseOf(r.response, () => {
+            this.bodyReads++;
+          }),
+        };
   }
 
   /** A finding made by someone else, by the user, or by the radar before its database was lost. */
@@ -239,7 +330,11 @@ export class FakeFindingsSdk {
               )
               .reverse()
               .slice(0, first)
-              .map((r) => ({ cursor: r.id, request: requestOf(r) }));
+              .map((r) => ({
+                cursor: r.id,
+                request: requestOf(r),
+                ...this.responseOf(r),
+              }));
             return Promise.resolve({ items } as unknown as RequestsConnection);
           },
         };
@@ -251,7 +346,9 @@ export class FakeFindingsSdk {
         if (e !== undefined) return Promise.reject(e);
         const r = this.request(id);
         return Promise.resolve(
-          r === undefined ? undefined : { request: requestOf(r) },
+          r === undefined
+            ? undefined
+            : { request: requestOf(r), ...this.responseOf(r) },
         );
       },
     },
@@ -268,8 +365,11 @@ export class FakeFindingsSdk {
           this.requests.push({
             id,
             host: String(input["host"]),
+            method: String(input["method"]),
             path: String(input["path"]),
+            query: String(input["query"]),
             source: String(input["source"]),
+            response: undefined,
           });
           return Promise.resolve({
             data: { createRequest: { id, responseId: null } } as T,
@@ -299,7 +399,7 @@ export class FakeFindingsSdk {
               findings: {
                 pageInfo: {
                   hasNextPage: end < this.findings.length,
-                  endCursor: String(end),
+                  endCursor: this.noCursor ? null : String(end),
                 },
                 nodes: [...nodes, ...odd],
               },

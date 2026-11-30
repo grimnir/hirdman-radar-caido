@@ -52,8 +52,13 @@ export function mediaType(contentType: string | undefined): string {
   return (contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
+/** What the password field check reads of a response: its size, its headers and the start of its body. */
+type BodyOf = Pick<SeenResponse, "bodyLength" | "headers" | "bodyStart">;
+
 /** Whether the headers state the response is bigger than the cap, by Content-Length or by the reported size. */
-export function tooBig(r: SeenResponse): boolean {
+export function tooBig(
+  r: Pick<SeenResponse, "bodyLength" | "headers">,
+): boolean {
   if (r.bodyLength > MAX_SEEN_BODY) return true;
   const length = r.headers("Content-Length")?.trim();
   return (
@@ -67,7 +72,7 @@ export function tooBig(r: SeenResponse): boolean {
  * A body the adapter could decode: not compressed, or gzip or deflate. Brotli and the rest are skipped before any
  * budget is spent.
  */
-export function readableEncoding(r: SeenResponse): boolean {
+export function readableEncoding(r: Pick<SeenResponse, "headers">): boolean {
   const encoding = r.headers("Content-Encoding")?.trim().toLowerCase() ?? "";
   return encoding === "" || encoding === "identity" || INFLATABLE.has(encoding);
 }
@@ -120,6 +125,23 @@ function passwordFieldAt(bytes: Uint8Array, i: number): boolean {
   return TYPE.every((t, k) => lower(bytes[q - TYPE.length + k]) === t);
 }
 
+/** Whether a Content-Type states HTML; a response that states none is not guessed at. */
+export function isHtml(contentType: string | undefined): boolean {
+  return HTML_TYPES.has(mediaType(contentType));
+}
+
+/**
+ * Whether the start of the body holds a password field. A response whose headers state it is bigger than
+ * MAX_SEEN_BODY is not read, and only the first `bodyBytes` are searched, as bytes: nothing is decoded.
+ */
+export function showsPasswordField(
+  r: BodyOf,
+  bodyBytes = LOGIN_WATCH_CAPS.bodyBytes,
+): boolean {
+  if (tooBig(r)) return false;
+  return hasPasswordField(r.bodyStart().subarray(0, bodyBytes));
+}
+
 /**
  * Notes login pages of hosts the plugin has a row for, from responses Caido already has. A body is read only for a
  * host without any login page yet, only for HTML and only its start. Nothing is sent anywhere.
@@ -162,7 +184,7 @@ export class LoginWatch {
    * for HTML, on a host with a row and no login page yet" is LoginWatch's; HostHarvest has its own (text types, any host).
    */
   private html(r: SeenResponse): boolean {
-    return HTML_TYPES.has(mediaType(r.contentType));
+    return isHtml(r.contentType);
   }
 
   /** Whether the host still has body reads left; does not use one up. */
@@ -178,8 +200,6 @@ export class LoginWatch {
   }
 
   private passwordField(r: SeenResponse): boolean {
-    if (tooBig(r)) return false;
-    const bytes = r.bodyStart().subarray(0, this.caps.bodyBytes);
-    return hasPasswordField(bytes);
+    return showsPasswordField(r, this.caps.bodyBytes);
   }
 }

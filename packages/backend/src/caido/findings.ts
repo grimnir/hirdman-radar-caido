@@ -4,13 +4,21 @@ import type {
   GraphQLSDK,
   Request,
   RequestsSDK,
+  Response,
 } from "caido:utils";
-import type { PlannedFinding } from "core";
+import {
+  detectLoginPage,
+  isHtml,
+  type LoginPage,
+  type PlannedFinding,
+  readableEncoding,
+  showsPasswordField,
+} from "core";
 
 import type { Log } from "../storage/db";
 import type { Repo } from "../storage/repo";
 
-import { createRootRecord, findingNodes } from "./graphql";
+import { createRootRecord, findingNodes, type LeftOut } from "./graphql";
 import type { CaidoProjects } from "./projects";
 
 /** The reporter of the radar's findings; Caido groups findings by it. */
@@ -18,6 +26,12 @@ const REPORTER = "Hirdman Radar";
 
 /** Other reporters' findings kept per host: more than this is shown as this many. */
 export const MAX_OTHER_PER_HOST = 200;
+
+/**
+ * How many of the newest stored GET requests under a login path are checked for the login page. Burp walked all it had;
+ * Caido is asked for a page of them, so an older login page behind more than this many is not found.
+ */
+export const LOGIN_CANDIDATES = 50;
 
 const COUNT_SKIPPED = "Hirdman Radar: Caido findings count skipped a finding";
 const hostFailed = (host: string): string =>
@@ -30,6 +44,8 @@ const loginUnread = (host: string): string =>
   `Hirdman Radar: the login pages of ${host} could not be read from Caido, so the findings show another request to the host`;
 const loginNotStored = (host: string): string =>
   `Hirdman Radar: the login page of ${host} is not stored in Caido, so its finding shows another request to the host`;
+const loginNotNamed = (host: string): string =>
+  `Hirdman Radar: the saved login page finding of ${host} does not say which page it is, so it shows another request to the host`;
 
 /** The part of Caido's SDK the findings use. */
 interface FindingsSdk {
@@ -73,12 +89,52 @@ function hostFilter(host: string): string {
 }
 
 /**
- * Requests to the host under the login path, as Burp's LoginLookup matched them: "/owa/" also takes "/owa", "/" takes
- * every path, and case is ignored (Caido's like is case-insensitive).
+ * GET requests to the host with a response, under the login path as Burp's LoginLookup matched it: "/owa/" also takes
+ * "/owa", "/" takes every path, and case is ignored (Caido's like is case-insensitive). Only GET: the form's own POST
+ * carries the credentials typed in and may sit under the same path. An "_" in the path stays a wildcard (Caido has no
+ * escape for it), which only lets in more candidates for the check below.
  */
 function loginFilter(host: string, path: string): string {
   const prefix = path.endsWith("/") ? path.slice(0, -1) : path;
-  return `${hostFilter(host)} and req.path.like:${quoted(`${prefix}%`)}`;
+  return `${hostFilter(host)} and req.method.eq:"GET" and resp.code.gt:0 and req.path.like:${quoted(`${prefix}%`)}`;
+}
+
+/** The first value of a response header, any case. */
+function headerOf(response: Response): (name: string) => string | undefined {
+  return (name) => response.getHeader(name)?.[0];
+}
+
+/**
+ * Whether the stored response shows the noted login page, as Burp's LoginLookup.shows: core's detector, run on the
+ * stored request's path and response (the body only for HTML, at most its start), gives the same kind, label and path.
+ */
+function shows(
+  request: Request,
+  response: Response,
+  login: LoginPage,
+): boolean {
+  const header = headerOf(response);
+  const body = response.getBody();
+  const stored = {
+    bodyLength: body?.length ?? 0,
+    headers: header,
+    bodyStart: () => body?.toRaw() ?? new Uint8Array(0),
+  };
+  const page = detectLoginPage(
+    request.getPath(),
+    response.getCode(),
+    header,
+    () =>
+      isHtml(header("Content-Type")) &&
+      readableEncoding(stored) &&
+      showsPasswordField(stored),
+  );
+  return (
+    page !== undefined &&
+    page.kind === login.kind &&
+    page.label === login.label &&
+    page.path === login.path
+  );
 }
 
 /** The items by host, hosts and items in the order given. */
@@ -113,8 +169,10 @@ export class CaidoFindings {
     | { readonly projectId: string; readonly ids: Map<string, Set<string>> }
     | undefined;
   private countSkipLogged = false;
-  /** Hosts whose login page was not found stored: logged once each. */
-  private readonly notStoredLogged = new Set<string>();
+  /** Hosts of a project whose login page was not found: logged once each, in each project. */
+  private readonly loginLogged = new Set<string>();
+  /** What reads of the findings list left out, by kind: logged once a session, as the page reads them on each open. */
+  private readonly leftOutLogged = new Set<LeftOut["kind"]>();
 
   constructor(
     private readonly sdk: FindingsSdk,
@@ -243,7 +301,7 @@ export class CaidoFindings {
           if (!force) continue;
         }
         let shown = planned.loginPage
-          ? await this.loginAnchor(host, planned.loginPath, loginId)
+          ? await this.loginAnchor(projectId, host, planned.login, loginId)
           : undefined;
         if (shown === undefined) {
           anchor ??= await this.hostAnchor(projectId, host);
@@ -286,13 +344,15 @@ export class CaidoFindings {
   }
 
   /**
-   * The stored request of the host's login page: the one the traffic noted, else the newest request to the host under
-   * the login path, as Burp's LoginLookup. Undefined when none is stored (logged once per host) or Caido cannot be read
-   * (logged); the finding then shows another request to the host.
+   * The stored request of the host's login page: the one the traffic noted, else the newest of the last
+   * LOGIN_CANDIDATES GET requests under the login path whose stored response still shows the noted page, an HTML one
+   * first, as Burp's LoginLookup. Undefined when none does (logged once per host in each project) or Caido cannot be
+   * read (logged); the finding then shows another request to the host.
    */
   private async loginAnchor(
+    projectId: string,
     host: string,
-    path: string | undefined,
+    login: LoginPage | undefined,
     id: string | undefined,
   ): Promise<Anchor | undefined> {
     try {
@@ -300,25 +360,41 @@ export class CaidoFindings {
         const noted = await this.sdk.requests.get(id);
         if (noted !== undefined) return { id, request: noted.request };
       }
-      if (path !== undefined) {
-        const page = await this.sdk.requests
-          .query()
-          .filter(loginFilter(host, path))
-          .descending("req", "created_at")
-          .first(1)
-          .execute();
-        const found = page.items[0]?.request;
-        if (found !== undefined) return { id: found.getId(), request: found };
+      if (login === undefined) {
+        this.logLogin(projectId, host, loginNotNamed(host));
+        return undefined;
       }
+      const page = await this.sdk.requests
+        .query()
+        .filter(loginFilter(host, login.path))
+        .descending("req", "created_at")
+        .first(LOGIN_CANDIDATES)
+        .execute();
+      let newest: Anchor | undefined;
+      for (const { request, response } of page.items) {
+        if (response === undefined || !shows(request, response, login)) {
+          continue;
+        }
+        // An HTML page beats a script or an image that shows the same login.
+        if (isHtml(headerOf(response)("Content-Type"))) {
+          return { id: request.getId(), request };
+        }
+        newest ??= { id: request.getId(), request };
+      }
+      if (newest !== undefined) return newest;
     } catch (e) {
       this.log(loginUnread(host), e);
       return undefined;
     }
-    if (!this.notStoredLogged.has(host)) {
-      this.notStoredLogged.add(host);
-      this.log(loginNotStored(host));
-    }
+    this.logLogin(projectId, host, loginNotStored(host));
     return undefined;
+  }
+
+  private logLogin(projectId: string, host: string, line: string): void {
+    const at = `${projectId}\n${host}`;
+    if (this.loginLogged.has(at)) return;
+    this.loginLogged.add(at);
+    this.log(line);
   }
 
   /**
@@ -365,7 +441,13 @@ export class CaidoFindings {
     const ids = new Map<string, Set<string>>(
       hosts.map((h) => [h.toLowerCase(), new Set<string>()]),
     );
-    for (const node of await findingNodes(this.sdk.graphql, this.log)) {
+    const list = await findingNodes(this.sdk.graphql);
+    for (const { kind, line } of list.leftOut) {
+      if (this.leftOutLogged.has(kind)) continue;
+      this.leftOutLogged.add(kind);
+      this.log(line);
+    }
+    for (const node of list.nodes) {
       if (node.reporter === REPORTER || node.hidden) continue;
       const set = ids.get(node.host.toLowerCase());
       if (set !== undefined && set.size < MAX_OTHER_PER_HOST) set.add(node.id);

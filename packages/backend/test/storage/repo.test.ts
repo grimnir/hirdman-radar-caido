@@ -393,12 +393,12 @@ describe("repo", () => {
     });
   });
 
-  it("a login page payload keeps its path, and the request ids of a host's records are listed", async () => {
+  it("a login page payload keeps its page, and the request ids of a host's records are listed", async () => {
     const s = await setup();
     const login: PlannedFinding = {
       ...plannedFinding("a.example.com", "login_page"),
       loginPage: true,
-      loginPath: "/owa/",
+      login: { kind: "KNOWN_PATH", label: "Outlook on the web", path: "/owa/" },
     };
     await s.repo.findings.put({
       projectId: P1,
@@ -408,6 +408,33 @@ describe("repo", () => {
       payload: login,
     });
     expect((await reopen(s).findings.pending(P1))[0]?.payload).toEqual(login);
+    // A page the plugin does not write makes the payload unreadable; one saved before the page was kept has none.
+    const json = (host: string, extra: string): string =>
+      `'{"host":"${host}","kind":"login_page","dedupeKey":"k","title":"t","description":"d","severity":"LOW","loginPage":true${extra}}'`;
+    for (const [host, extra] of [
+      [
+        "b.example.com",
+        ',"login":{"kind":"KNOWN_PATH","label":"Outlook on the web","path":"/owa/x"}',
+      ],
+      ["c.example.com", ',"loginPath":"/owa/"'],
+    ] as const) {
+      s.db.sync.exec(
+        `INSERT INTO created_findings (project_id, host, kind, state, payload_json) VALUES ('${P2}', '${host}', 'login_page', 'pending', ${json(host, extra)})`,
+      );
+    }
+    expect(
+      (await s.repo.findings.pending(P2)).map((r) => [
+        r.host,
+        r.payload?.loginPage,
+        r.payload?.login,
+      ]),
+    ).toEqual([
+      ["b.example.com", undefined, undefined],
+      ["c.example.com", true, undefined],
+    ]);
+    expect(s.logs).toEqual([
+      "Hirdman Radar: a saved finding could not be read in full",
+    ]);
     for (const [kind, requestId, projectId, host] of [
       ["stealer_logs", "7", P1, "a.example.com"],
       ["work_accounts", "9", P1, "a.example.com"],

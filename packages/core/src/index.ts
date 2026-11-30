@@ -436,11 +436,14 @@ export {
 } from "./traffic/highlight";
 export { HostTraffic, type StepOutcome } from "./traffic/host-traffic";
 export {
+  isHtml,
   LOGIN_WATCH_CAPS,
   LoginWatch,
   type LoginWatchCaps,
   MAX_SEEN_BODY,
+  readableEncoding,
   type SeenResponse,
+  showsPasswordField,
 } from "./traffic/login-watch";
 export {
   BATCH_EVERY_MS,

@@ -11,9 +11,11 @@ import {
   historyFromJson,
   historyToJson,
   type HostResult,
+  type LoginPage,
   MAX_ROWS,
   parseSavedScan,
   type PlannedFinding,
+  restoreLoginPage,
   ResultStore,
   RISKS,
   rowFromJson,
@@ -181,21 +183,33 @@ function stateJson(s: ProjectState): string {
   });
 }
 
+/**
+ * The saved login page of a payload, as the plugin writes it: none when the payload has none, undefined when what it has
+ * is not one.
+ */
+function savedLogin(v: unknown): { readonly login?: LoginPage } | undefined {
+  if (v === undefined) return {};
+  if (!isRecord(v)) return undefined;
+  const { kind, label, path } = v;
+  if (
+    typeof kind !== "string" ||
+    typeof label !== "string" ||
+    typeof path !== "string"
+  ) {
+    return undefined;
+  }
+  const login = restoreLoginPage(kind, label, path);
+  return login === undefined ? undefined : { login };
+}
+
+/** A saved finding to create. One saved before the login page was kept has none: its lookup says so (see findings). */
 function plannedOf(json: string): PlannedFinding | undefined {
   const o = parse(json);
   if (!isRecord(o)) return undefined;
-  const {
-    host,
-    kind,
-    dedupeKey,
-    title,
-    description,
-    severity,
-    loginPage,
-    loginPath,
-  } = o;
+  const { host, kind, dedupeKey, title, description, severity, loginPage } = o;
+  const saved = savedLogin(o["login"]);
   if (
-    (loginPath !== undefined && typeof loginPath !== "string") ||
+    saved === undefined ||
     typeof host !== "string" ||
     typeof kind !== "string" ||
     typeof dedupeKey !== "string" ||
@@ -214,7 +228,7 @@ function plannedOf(json: string): PlannedFinding | undefined {
     description,
     severity: severity as PlannedFinding["severity"],
     loginPage,
-    ...(loginPath === undefined ? {} : { loginPath }),
+    ...saved,
   };
 }
 
@@ -227,7 +241,10 @@ function plannedJson(p: PlannedFinding): string {
     description: p.description,
     severity: p.severity,
     loginPage: p.loginPage,
-    loginPath: p.loginPath,
+    login:
+      p.login === undefined
+        ? undefined
+        : { kind: p.login.kind, label: p.login.label, path: p.login.path },
   });
 }
 
