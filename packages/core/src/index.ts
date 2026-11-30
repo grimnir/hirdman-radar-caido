@@ -328,3 +328,70 @@ export {
   hostLines,
   suggestsFullCheck,
 } from "./view/host-view";
+export { cardLine } from "./view/card-line";
+export { DoneLine, doneLineText, importantText } from "./view/done-line";
+export {
+  DETAILS_NONE,
+  DETAILS_TAB,
+  DetailsModel,
+  type DetailsShown,
+  detailsText,
+  LOGIN_TAB,
+} from "./view/details-text";
+export {
+  ALL_DOMAINS,
+  DomainsOverview,
+  OVERVIEW_COLUMNS,
+  type OverviewColumn,
+  type OverviewRow,
+} from "./view/domains-overview";
+export { HEADER_TIPS } from "./view/header-tips";
+export {
+  limitsAgain,
+  limitsAllowance,
+  limitsEstimate,
+  limitsLine,
+} from "./view/limits-text";
+export {
+  menuModel,
+  type MenuModel,
+  ROW_MENU,
+  type RowMenuItem,
+} from "./view/menu-model";
+export {
+  CANCEL,
+  needsConfirm,
+  QUIET_HOSTS,
+  SEND,
+  sendAllowed,
+  sendDialog,
+  sendQuestion,
+} from "./view/send-confirm";
+export {
+  DEFAULT_HOST,
+  OFF_FOR_PROJECT,
+  REFRESH_GAP_MS,
+  SERVER_LINE_NONE,
+  SERVER_LINE_UNEXPECTED,
+  type ServerLine,
+  serverFooter,
+  serverLineBadUrl,
+  serverLineFailed,
+  serverLinePassed,
+  ServerStatus,
+  type ServerStatusDeps,
+  SETTLE_MS,
+  type StatusOptions,
+} from "./view/server-status";
+export { summaryLine } from "./view/summary-line";
+export {
+  editTriage,
+  f2Applies,
+  setTriageStatus,
+  STATUS_MENU,
+  STATUS_MENU_LABEL,
+  TRIAGE_EDIT_LABEL,
+  type TriageAsk,
+  triageItems,
+} from "./view/triage-actions";
+export { LINK_ACTIONS, type LinkAction, type ViewLink } from "./view/view-link";
