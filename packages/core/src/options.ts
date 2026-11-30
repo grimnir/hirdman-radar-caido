@@ -46,18 +46,26 @@ export const LOWEST_LEVELS: readonly Risk[] = ["HIGH", "MEDIUM", "LOW"];
 
 /** The line above the settings. */
 export const SETTINGS_DESCRIPTION =
-  "Only host names you choose leave Caido, to the Server URL below; tick Private project in the Hirdman Radar page " +
+  "Only host names you choose leave Caido, to the Server URL below; tick Private project on the Hirdman Radar page " +
   "to send nothing for a project.";
 
-/** Each setting's name and the line under it, in the order of DEFAULT_OPTIONS. */
+/**
+ * Each setting's name and the line under it, in the order of DEFAULT_OPTIONS: Burp's texts with the replacement table,
+ * except these, which differ from Burp on purpose because the replaced text would be false or broken in Caido:
+ * - serverUrl: the subdomain search, and every request with Direct connection on, bypasses Caido's upstream proxy.
+ * - autoFindings: Caido findings do not go to the Sitemap, and "findings for the findings" did not read.
+ * - lowest: "findings only for findings" did not read; the setting filters the server's results by severity.
+ * SETTINGS_DESCRIPTION says "on the Hirdman Radar page", as "in the ... page" is not English.
+ */
 export const SETTING_LABELS: Readonly<
   Record<keyof Options, { readonly label: string; readonly info: string }>
 > = {
   serverUrl: {
     label: "Server URL",
     info:
-      "The server that checks hosts. Only domain and host names are sent, through Caido's HTTP stack and its upstream " +
-      "proxy settings, never to the target hosts. No account or API key is used.",
+      "The server that checks hosts. Only domain and host names are sent, never to the target hosts. Requests go " +
+      "through Caido's HTTP stack and its upstream proxy settings; the subdomain search, and every request when " +
+      "Direct connection is on, goes to the Server URL directly. No account or API key is used.",
   },
   directTls: {
     label: "Direct connection with certificate check",
@@ -68,7 +76,7 @@ export const SETTING_LABELS: Readonly<
   autoFindings: {
     label: "Create findings automatically",
     info:
-      "Add findings for the findings of a checked host to Caido's Sitemap. Each finding name is created once per " +
+      "Create Caido findings for what the server reports for a checked host. Each finding name is created once per " +
       "host.",
   },
   includeOutOfScope: {
@@ -77,7 +85,7 @@ export const SETTING_LABELS: Readonly<
   },
   lowest: {
     label: "Lowest severity to report",
-    info: "Create findings only for findings of this severity or higher.",
+    info: "Create Caido findings only for results of this severity or higher.",
   },
   watchTraffic: {
     label: "Check new in-scope hosts seen in traffic",

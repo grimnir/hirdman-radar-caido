@@ -220,10 +220,11 @@ describe("setting labels", () => {
     expect(DEFAULT_OPTIONS.harvest).toBe(true);
   });
 
-  it("burp texts carry over with the replacements only", () => {
+  it("burp texts carry over with the replacements, corrected where they would be false", () => {
     expect(SETTING_LABELS.serverUrl.info).toBe(
-      "The server that checks hosts. Only domain and host names are sent, through Caido's HTTP stack and its upstream " +
-        "proxy settings, never to the target hosts. No account or API key is used.",
+      "The server that checks hosts. Only domain and host names are sent, never to the target hosts. Requests go " +
+        "through Caido's HTTP stack and its upstream proxy settings; the subdomain search, and every request when " +
+        "Direct connection is on, goes to the Server URL directly. No account or API key is used.",
     );
     expect(SETTING_LABELS.directTls.info).toBe(
       "Off by default. Connect to the Server URL directly and check its TLS certificate. Caido's upstream proxy is not " +
@@ -236,8 +237,19 @@ describe("setting labels", () => {
     expect(SETTING_LABELS.harvest.info).toContain(
       "start of text responses Caido already has",
     );
+    expect(SETTING_LABELS.autoFindings.info).toBe(
+      "Create Caido findings for what the server reports for a checked host. Each finding name is created once per " +
+        "host.",
+    );
+    expect(SETTING_LABELS.lowest.info).toBe(
+      "Create Caido findings only for results of this severity or higher.",
+    );
+    for (const { info } of Object.values(SETTING_LABELS)) {
+      expect(info).not.toContain("Sitemap");
+      expect(info).not.toContain("findings for the findings");
+    }
     expect(SETTINGS_DESCRIPTION).toBe(
-      "Only host names you choose leave Caido, to the Server URL below; tick Private project in the Hirdman Radar " +
+      "Only host names you choose leave Caido, to the Server URL below; tick Private project on the Hirdman Radar " +
         "page to send nothing for a project.",
     );
   });
