@@ -1,3 +1,4 @@
+/* eslint-disable compat/compat -- runs in Node; performance.now() times the guard */
 import { describe, expect, it } from "vitest";
 
 import {
@@ -349,6 +350,23 @@ describe("LoginWatch", () => {
     );
     expect(login(store, "a.example.com")?.label).toBe("Password form");
     expect(login(store, "b.example.com")?.label).toBe("Password form");
+  });
+
+  it("a 512 KiB HTML body is searched fast (timing guard)", () => {
+    const store = new ResultStore();
+    const hosts = Array.from({ length: 1000 }, (_, i) => `h${i}.example.com`);
+    store.found("example.com", hosts);
+    const watch = new LoginWatch(store, LOGIN_WATCH_CAPS);
+    const body = `<html>${"x".repeat(512 * 1024 - 40)} the password is no field`;
+    const times: number[] = [];
+    for (const host of hosts) {
+      const s = seen({ host, contentType: "text/html", body });
+      const t = performance.now();
+      watch.seen(s.response);
+      times.push(performance.now() - t);
+    }
+    times.sort((a, b) => a - b);
+    expect(times[500] ?? Infinity).toBeLessThan(2);
   });
 
   it("a query string is not part of the path", () => {

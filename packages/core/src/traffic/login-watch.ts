@@ -74,14 +74,20 @@ export function readableEncoding(r: SeenResponse): boolean {
   return encoding === "" || encoding === "identity" || INFLATABLE.has(encoding);
 }
 
-/** Latin-1 view of bytes: ASCII exact, whatever the page's charset. */
-export function latin1(bytes: Uint8Array, limit: number): string {
-  const end = Math.min(bytes.length, limit);
-  let out = "";
-  for (let i = 0; i < end; i += 8192) {
-    out += String.fromCharCode(...bytes.subarray(i, Math.min(end, i + 8192)));
+/** "password", as lower-case byte values. */
+const WORD = [112, 97, 115, 115, 119, 111, 114, 100];
+
+/** Whether the bytes hold "password" in any case: a byte search, no string is built. */
+function hasPasswordWord(bytes: Uint8Array): boolean {
+  const last = bytes.length - WORD.length;
+  for (let i = 0; i <= last; i++) {
+    // Fold ASCII upper case to lower case; the first letter rules out almost every position.
+    if (((bytes[i] ?? 0) | 0x20) !== 112) continue;
+    let j = 1;
+    while (j < WORD.length && ((bytes[i + j] ?? 0) | 0x20) === WORD[j]) j++;
+    if (j === WORD.length) return true;
   }
-  return out;
+  return false;
 }
 
 /**
@@ -121,7 +127,10 @@ export class LoginWatch {
       : undefined;
   }
 
-  /** The type the headers state decides: only HTML goes on. A page that states none is not guessed at. */
+  /**
+   * The type the headers state decides: only HTML goes on. A page that states none is not guessed at. The rule "body only
+   * for HTML, on a host with a row and no login page yet" is LoginWatch's; HostHarvest has its own (text types, any host).
+   */
   private html(r: SeenResponse): boolean {
     return HTML_TYPES.has(mediaType(r.contentType));
   }
@@ -140,8 +149,10 @@ export class LoginWatch {
 
   private passwordField(r: SeenResponse): boolean {
     if (tooBig(r)) return false;
-    const text = latin1(r.bodyStart(), this.caps.bodyBytes);
-    // The cheap word search spares the regex.
-    return text.toLowerCase().includes("password") && PASSWORD_FIELD.test(text);
+    const bytes = r.bodyStart().subarray(0, this.caps.bodyBytes);
+    // The byte search spares both the string and the regex.
+    if (!hasPasswordWord(bytes)) return false;
+    // Latin-1 keeps ASCII exact whatever the page's charset.
+    return PASSWORD_FIELD.test(new TextDecoder("latin1").decode(bytes));
   }
 }

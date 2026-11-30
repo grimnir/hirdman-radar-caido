@@ -13,6 +13,11 @@ export interface TrafficCheck {
 export interface TrafficDeps {
   /** The "new hosts from traffic" setting, read afresh at each request and each batch. */
   readonly enabled: () => boolean;
+  /**
+   * Whether the current project is Private. While it is, nothing is noted or queued, as if the setting were off. The adapter
+   * also calls `reset()` on every project change and when Private is ticked.
+   */
+  readonly isPrivate: () => boolean;
   /** Whether the host application's tasks are paused; asked only while the watch is on. */
   readonly paused: () => boolean;
   /** Queues one host check for the batch. */
@@ -37,16 +42,40 @@ export class TrafficWatcher {
   private told = false;
 
   /**
-   * `makeBatcher` gets the function that takes each batch and returns the batcher that calls it; the watcher holds the
-   * batcher to hand hosts back to it.
+   * `makeBatcher` gets the function that takes each batch and the one to call at every timer fire (the batcher's `onTick`),
+   * and returns the batcher that calls them; the watcher holds the batcher to hand hosts back to it.
    */
   constructor(
     private readonly deps: TrafficDeps,
-    makeBatcher: (flush: (hosts: string[]) => void) => NewHostBatcher,
+    makeBatcher: (
+      flush: (hosts: string[]) => void,
+      tick: () => void,
+    ) => NewHostBatcher,
   ) {
-    this.batcher = makeBatcher((hosts) => {
-      this.flush(hosts);
-    });
+    this.batcher = makeBatcher(
+      (hosts) => {
+        this.flush(hosts);
+      },
+      () => {
+        // Java cleared the set every 60 s, whether a batch left or not: a host the 24 h rule skipped is offered again later.
+        this.noted.clear();
+      },
+    );
+  }
+
+  private active(): boolean {
+    return this.deps.enabled() && !this.deps.isPrivate();
+  }
+
+  /**
+   * A project change, or Private being ticked: drops the pending hosts, the noted set, the hosts the batcher holds out for a
+   * day and the last check without settling it, so a check that failed in one project is never queued into another.
+   */
+  reset(): void {
+    this.noted.clear();
+    this.last = undefined;
+    this.batcher.reset();
+    this.tell(false);
   }
 
   /**
@@ -61,7 +90,7 @@ export class TrafficWatcher {
     // A check that ended since the last batch hands its hosts back now, not only with the next batch.
     const again = this.settle();
     if (again.length > 0) this.batcher.retry(again);
-    if (host === undefined || host === "" || !this.deps.enabled()) return;
+    if (host === undefined || host === "" || !this.active()) return;
     if (this.noted.has(host) || !inScope()) return;
     if (this.noted.size >= TrafficWatcher.MAX_NOTED) this.noted.clear();
     this.noted.add(host);
@@ -70,9 +99,8 @@ export class TrafficWatcher {
 
   /** One batch is due. */
   private flush(batch: string[]): void {
-    this.noted.clear();
     const hosts = [...new Set([...batch, ...this.settle()])];
-    if (!this.deps.enabled()) {
+    if (!this.active()) {
       // Turned off: what was collected is dropped, and the hosts are taken again when traffic shows them.
       this.batcher.forget(hosts);
       this.batcher.clear();

@@ -17,7 +17,7 @@ interface FakeCheck extends TrafficCheck {
 
 function setup() {
   const clock = new TestClock(T0);
-  const state = { enabled: true, paused: false };
+  const state = { enabled: true, paused: false, isPrivate: false };
   const checks: FakeCheck[] = [];
   const waiting: boolean[] = [];
   let scopeAsked = 0;
@@ -26,6 +26,7 @@ function setup() {
   const watcher: TrafficWatcher = new TrafficWatcher(
     {
       enabled: () => state.enabled,
+      isPrivate: () => state.isPrivate,
       paused: () => {
         pausedAsked++;
         return state.paused;
@@ -37,8 +38,11 @@ function setup() {
       },
       waiting: (w) => waiting.push(w),
     },
-    (flush) =>
-      new NewHostBatcher(clock, flush, { onError: (e) => errors.push(e) }),
+    (flush, tick) =>
+      new NewHostBatcher(clock, flush, {
+        onError: (e) => errors.push(e),
+        onTick: tick,
+      }),
   );
   return {
     clock,
@@ -190,6 +194,71 @@ describe("TrafficWatcher", () => {
     const before = s.scopeAsked();
     s.request("h0.example.com", true);
     expect(s.scopeAsked()).toBe(before + 1);
+  });
+
+  it("a host skipped as checked 23 h ago is offered again after the 24 h mark", async () => {
+    const s = setup();
+    const checked = T0 - 23 * 3_600_000;
+    s.watcher.noteRequest("a.example.com", () => true, checked);
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+    await s.clock.advance(2 * 3_600_000);
+    // noted was cleared at the fire, so the next request of the host goes to the batcher again
+    s.watcher.noteRequest("a.example.com", () => true, checked);
+    await s.clock.advance(MIN);
+    expect(s.hostsOf()).toEqual([["a.example.com"]]);
+  });
+
+  it("a project switch drops a failed check of the old project", async () => {
+    const s = setup();
+    s.request("secret.example.com", true);
+    await s.clock.advance(MIN);
+    const a = s.checks[0];
+    if (a === undefined) throw new Error("no check");
+    // project A was Private: the runner failed the job without sending anything
+    a.state = "FAILED";
+    s.watcher.reset();
+    s.request("other.example.org", true);
+    await s.clock.advance(2 * MIN);
+    expect(s.hostsOf()).toEqual([
+      ["secret.example.com"],
+      ["other.example.org"],
+    ]);
+  });
+
+  it("reset drops pending hosts, the noted set and the told wait", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.paused = true;
+    await s.clock.advance(MIN);
+    expect(s.waiting).toEqual([true]);
+    s.watcher.reset();
+    s.state.paused = false;
+    await s.clock.advance(5 * MIN);
+    expect(s.checks).toEqual([]);
+    expect(s.waiting).toEqual([true, false]);
+    const asked = s.scopeAsked();
+    s.request("a.example.com", true);
+    expect(s.scopeAsked()).toBe(asked + 1);
+  });
+
+  it("nothing is offered while the project is Private", async () => {
+    const s = setup();
+    s.state.isPrivate = true;
+    s.request("a.example.com", true);
+    expect(s.scopeAsked()).toBe(0);
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
+  });
+
+  it("a batch collected before Private was ticked is dropped", async () => {
+    const s = setup();
+    s.request("a.example.com", true);
+    s.state.isPrivate = true;
+    await s.clock.advance(MIN);
+    s.state.isPrivate = false;
+    await s.clock.advance(MIN);
+    expect(s.checks).toEqual([]);
   });
 
   it("a request without a host is ignored", () => {

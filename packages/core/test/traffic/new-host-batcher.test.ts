@@ -235,6 +235,21 @@ describe("NewHostBatcher", () => {
     expect(batches).toEqual([["a.example.com"], ["b.example.com"]]);
   });
 
+  it("onTick is called at every fire, also when no batch leaves", async () => {
+    const clock = new TestClock(T0);
+    const order: string[] = [];
+    const b = new NewHostBatcher(clock, () => order.push("flush"), {
+      serverHost: () => "a.example.com",
+      onTick: () => order.push("tick"),
+    });
+    b.offer("a.example.com");
+    await clock.advance(MIN);
+    expect(order).toEqual(["tick"]);
+    b.offer("b.example.com");
+    await clock.advance(MIN);
+    expect(order).toEqual(["tick", "tick", "flush"]);
+  });
+
   it("close stops the timer", async () => {
     const s = setup();
     s.offer("a.example.com");

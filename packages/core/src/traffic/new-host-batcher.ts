@@ -12,6 +12,8 @@ export interface NewHostBatcherOptions {
   readonly serverHost?: () => string | undefined;
   /** Gets an error thrown by `flush`; without it the error is dropped, and the next batch still comes. */
   readonly onError?: (error: unknown) => void;
+  /** Called at every fire of the 60 s timer, before the drain, whether a batch leaves or not. */
+  readonly onTick?: () => void;
 }
 
 /**
@@ -67,6 +69,12 @@ export class NewHostBatcher {
     this.pending.clear();
   }
 
+  /** A project change: what is pending and what is held out for a day belong to the old project and are dropped. */
+  reset(): void {
+    this.pending.clear();
+    this.batched.clear();
+  }
+
   /** Stops the timer for good; what is pending is dropped. */
   close(): void {
     this.closed = true;
@@ -90,10 +98,10 @@ export class NewHostBatcher {
     }
     // Offers made while the batch is flushed arm the next wait.
     this.timer = undefined;
-    const hosts = this.drain(this.clock.now());
-    if (hosts.length === 0) return;
     try {
-      this.flush(hosts);
+      this.options.onTick?.();
+      const hosts = this.drain(this.clock.now());
+      if (hosts.length > 0) this.flush(hosts);
     } catch (e) {
       try {
         this.options.onError?.(e);

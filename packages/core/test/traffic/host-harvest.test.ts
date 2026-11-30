@@ -1,3 +1,4 @@
+/* eslint-disable compat/compat -- runs in Node; performance.now() times the guard */
 import { describe, expect, it } from "vitest";
 
 import {
@@ -264,6 +265,71 @@ describe("HostHarvest", () => {
 
   // not ported: theDomainCapIsHardUnderConcurrency (Java threads; the cap is checked above on one thread)
   // not ported: aTokenWhoseLastLabelIsNoTableDomainsIsNotLookedUp (store.lastLabels() is not ported; owner lookup decides)
+
+  it("pins the body rule: text types, host with or without a row, the byte cap and the 8 MiB limit", () => {
+    // The brief's "HTML only, host with a row, no login page yet" rule is LoginWatch's. HostHarvest keeps Java's rule.
+    const { harvest, hosts } = setup();
+    const types = [
+      "text/html",
+      "application/json",
+      "application/ld+json",
+      "text/javascript",
+      "application/javascript",
+      "text/css",
+      "text/xml",
+      "application/atom+xml",
+      "text/plain",
+      "text/event-stream",
+    ];
+    for (const [i, type] of types.entries()) {
+      const s = seen({
+        host: "unknown.example.org",
+        contentType: type,
+        body: `t${i}.example.com`,
+      });
+      harvest.seen(s.response);
+      expect(s.reads(), type).toBe(1);
+    }
+    expect(hosts()).toHaveLength(1 + types.length);
+    for (const type of [
+      "image/png",
+      "application/octet-stream",
+      "font/woff2",
+      "video/mp4",
+    ]) {
+      const s = seen({ contentType: type, body: "no.example.com" });
+      harvest.seen(s.response);
+      expect(s.reads(), type).toBe(0);
+    }
+    expect(hosts()).not.toContain("no.example.com");
+    const cap = LOGIN_WATCH_CAPS.bodyBytes;
+    harvest.seen(
+      html(`${"x ".repeat(cap / 2 - 10)}in.example.com late.example.com`)
+        .response,
+    );
+    expect(hosts()).toContain("in.example.com");
+    expect(hosts()).not.toContain("late.example.com");
+    const huge = html("huge.example.com", { bodyLength: MAX_SEEN_BODY + 1 });
+    harvest.seen(huge.response);
+    expect(huge.reads()).toBe(0);
+    const edge = html("edge.example.com", { bodyLength: MAX_SEEN_BODY });
+    harvest.seen(edge.response);
+    expect(edge.reads()).toBe(1);
+  });
+
+  it("a 512 KiB script is scanned fast (timing guard)", () => {
+    const { harvest } = setup();
+    const body = "a.b.c(d.e,f.g);".repeat(Math.floor((512 * 1024) / 15));
+    const times: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const s = seen({ contentType: "text/javascript", body });
+      const t = performance.now();
+      harvest.seen(s.response);
+      times.push(performance.now() - t);
+    }
+    times.sort((a, b) => a - b);
+    expect(times[50] ?? Infinity).toBeLessThan(6);
+  });
 
   it("headers of a response are all read when the adapter lists their names", () => {
     const { harvest, hosts } = setup();

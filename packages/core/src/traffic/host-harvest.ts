@@ -2,7 +2,6 @@ import { isPublic, normalize } from "../model/host-names";
 import type { ResultStore } from "../model/result-store";
 
 import {
-  latin1,
   LOGIN_WATCH_CAPS,
   mediaType,
   readableEncoding,
@@ -86,22 +85,28 @@ const DOT = 46;
 const PERCENT = 37;
 const BACKSLASH = 92;
 const STAR = 42;
+const LOWER_U = 117;
+const LOWER_X = 120;
+const DIGIT_TWO = 50;
+const DIGIT_FIVE = 53;
+/** b f n r t v 0 */
+const SIMPLE_ESCAPES = [98, 102, 110, 114, 116, 118, 48];
 
 /**
  * Past the escape letters of a JS or JSON string after a backslash: u and four hex digits, x and two, or one of
  * b f n r t v 0. A doubled backslash (a UNC path, \\\\nas.example.com) is no escape and keeps its first letter.
  */
 function afterEscape(
-  text: string,
+  bytes: Uint8Array,
   from: number,
   end: number,
   doubled: boolean,
 ): number {
   if (doubled) return from;
-  const c = (i: number): number => text.charCodeAt(i);
+  const c = (i: number): number => bytes[i] ?? 0;
   if (
     end - from > 5 &&
-    text.charAt(from) === "u" &&
+    c(from) === LOWER_U &&
     isHex(c(from + 1)) &&
     isHex(c(from + 2)) &&
     isHex(c(from + 3)) &&
@@ -111,14 +116,21 @@ function afterEscape(
   }
   if (
     end - from > 3 &&
-    text.charAt(from) === "x" &&
+    c(from) === LOWER_X &&
     isHex(c(from + 1)) &&
     isHex(c(from + 2))
   ) {
     return from + 3;
   }
-  if (end - from > 4 && "bfnrtv0".includes(text.charAt(from))) return from + 1;
+  if (end - from > 4 && SIMPLE_ESCAPES.includes(c(from))) return from + 1;
   return from;
+}
+
+/** The text of a token's bytes: they are ASCII letters, digits, dots and hyphens. */
+function tokenText(bytes: Uint8Array, from: number, to: number): string {
+  let out = "";
+  for (let i = from; i < to; i++) out += String.fromCharCode(bytes[i] ?? 0);
+  return out.toLowerCase();
 }
 
 /** Names of one response by the table domain that owns them, in the order met, up to the per-response cap. */
@@ -188,25 +200,30 @@ export class HostHarvest {
     if (!this.store.hasDomains() || tooBig(r)) return [];
     const names = new Names(this.store, this.caps.perResponse);
     this.scan(this.head(r), names);
+    // HostHarvest keeps Java's body rule: any text type, on any host, whether it has a row or not. The brief's rule
+    // "HTML only, host with a row, no login page yet" is LoginWatch's.
     if (
       !names.full() &&
       r.bodyLength > 0 &&
       isTextType(r.contentType) &&
       readableEncoding(r)
     ) {
-      this.scan(latin1(r.bodyStart(), this.bodyBytes), names);
+      // The bytes are scanned in place: no string of the whole body is built.
+      this.scan(r.bodyStart().subarray(0, this.bodyBytes), names);
     }
     return this.add(names);
   }
 
-  /** The header values as one text, up to the cap. */
-  private head(r: SeenResponse): string {
+  /** The header lines as bytes, up to the cap. Non-ASCII bytes are never part of a name. */
+  private head(r: SeenResponse): Uint8Array {
     const lines: string[] = [];
     for (const name of r.headerNames ?? HOST_HEADERS) {
       const value = r.headers(name);
       if (value !== undefined) lines.push(`${name}: ${value}`);
     }
-    return lines.join("\r\n").slice(0, this.caps.headBytes);
+    return new TextEncoder()
+      .encode(lines.join("\r\n"))
+      .subarray(0, this.caps.headBytes);
   }
 
   private add(names: Names): string[] {
@@ -227,46 +244,46 @@ export class HostHarvest {
    * two hex digits of the escape, one after a backslash the u and four digits or the x and two of a JS escape, and a run
    * that starts with a dot after "*" is a wildcard and is dropped.
    */
-  private scan(text: string, names: Names): void {
-    const n = text.length;
+  private scan(bytes: Uint8Array, names: Names): void {
+    const n = bytes.length;
     let i = 0;
     while (i < n && !names.full()) {
-      if (!isTokenChar(text.charCodeAt(i))) {
+      if (!isTokenChar(bytes[i] ?? 0)) {
         i++;
         continue;
       }
       const start = i;
       let dot = false;
-      while (i < n && isTokenChar(text.charCodeAt(i))) {
-        dot ||= text.charCodeAt(i) === DOT;
+      while (i < n && isTokenChar(bytes[i] ?? 0)) {
+        dot ||= bytes[i] === DOT;
         i++;
       }
-      if (dot) this.candidate(text, start, i, names);
+      if (dot) this.candidate(bytes, start, i, names);
     }
   }
 
   private candidate(
-    text: string,
+    bytes: Uint8Array,
     start: number,
     end: number,
     names: Names,
   ): void {
     let from = start;
-    const c = (i: number): number => text.charCodeAt(i);
+    const c = (i: number): number => bytes[i] ?? 0;
     const before = start > 0 ? c(start - 1) : 0;
     if (before === PERCENT) {
       // Nested encoding: %252F is "%2F" encoded again, and so on.
       while (
         end - from > 4 &&
-        text.charAt(from) === "2" &&
-        text.charAt(from + 1) === "5"
+        c(from) === DIGIT_TWO &&
+        c(from + 1) === DIGIT_FIVE
       ) {
         from += 2;
       }
       if (end - from > 2 && isHex(c(from)) && isHex(c(from + 1))) from += 2;
     } else if (before === BACKSLASH) {
       from = afterEscape(
-        text,
+        bytes,
         from,
         end,
         start >= 2 && c(start - 2) === BACKSLASH,
@@ -277,6 +294,6 @@ export class HostHarvest {
     let to = end;
     while (to > from && c(to - 1) === DOT) to--;
     if (to - from < 4 || to - from > MAX_NAME) return;
-    names.token(text.slice(from, to).toLowerCase());
+    names.token(tokenText(bytes, from, to));
   }
 }
