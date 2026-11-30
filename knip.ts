@@ -4,7 +4,6 @@ const config: RawConfigurationOrFn = {
   workspaces: {
     ".": {
       entry: ["caido.config.ts", "eslint.config.mjs", "vitest.config.ts"],
-      ignoreDependencies: ["@vue/test-utils"],
     },
     "packages/core": {
       entry: ["src/index.ts", "test/**/*.test.ts"],
@@ -21,8 +20,8 @@ const config: RawConfigurationOrFn = {
       ignoreDependencies: ["caido"],
     },
     "packages/frontend": {
-      entry: ["src/index.ts"],
-      project: ["src/**/*.{ts,tsx,vue}"],
+      entry: ["src/index.ts", "test/**/*.test.ts"],
+      project: ["src/**/*.{ts,tsx,vue}", "test/**/*.ts"],
     },
   },
 };

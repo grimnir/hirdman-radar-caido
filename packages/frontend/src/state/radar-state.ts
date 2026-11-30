@@ -1,0 +1,209 @@
+import { DEFAULT_OPTIONS, type Options, rowView, type RowView } from "core";
+import type {
+  DomainDto,
+  JobsDto,
+  MetaDto,
+  PendingDto,
+  ProjectDto,
+  RowDto,
+  RowsDelta,
+  Snapshot,
+} from "shared";
+import { reactive, shallowReactive } from "vue";
+
+import type { FrontendSDK } from "@/types";
+
+/** The plugin page's path; the sidebar item and "Open settings" go there. */
+export const PAGE_PATH = "/hirdman-radar";
+
+const NO_PROJECT: ProjectDto = {
+  private: false,
+  loadFailed: false,
+  savingFails: false,
+  privateSaveFailed: false,
+  switchLoadFailed: false,
+};
+
+/** What the page shows: the results table or the settings ("Hirdman Radar > Settings"). */
+type PageView = "results" | "settings";
+
+/** Everything the page shows of the current project, fed by the snapshot and the backend's events. */
+interface RadarState {
+  /** The table's rows by host. The map is reactive, its RowViews are not: a changed row is a new RowView. */
+  readonly rows: Map<string, RowView>;
+  readonly domains: Map<string, DomainDto>;
+  jobs: JobsDto;
+  meta: MetaDto;
+  options: Options;
+  /** The current project's Private switch. */
+  private: boolean;
+  pending: PendingDto;
+  /** The current project and the state of its saved results; the page's place for project problems. */
+  project: ProjectDto;
+  pluginVersion: string;
+  /** The saved settings could not be read at start: the settings shown are the defaults. */
+  settingsLoadFailed: boolean;
+  /** The current project's snapshot has arrived. */
+  loaded: boolean;
+  view: PageView;
+}
+
+/** The page's state and what the page asks the backend to change. */
+export interface Radar {
+  readonly state: RadarState;
+  readonly sdk: FrontendSDK;
+  /** Asks the backend for the whole state of the current project again. */
+  reload(): Promise<void>;
+  /** Ticks or unticks Private for the current project; a refusal is told in a toast. */
+  setPrivate(on: boolean): Promise<void>;
+  /** Saves the given settings; the page then shows them as the backend kept them. */
+  setOptions(o: Partial<Options>): Promise<void>;
+  /** Shows the settings on the plugin page, from anywhere in Caido. */
+  openSettings(): void;
+  /** Stops listening to the backend and to Caido. */
+  stop(): void;
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * The page's state for the current Caido project. It asks for the snapshot at start, on every "radar:project" and when
+ * Caido opens another project, and follows the backend's events in between. Caido's project change comes twice, first
+ * without an id: only the one with an id counts. `now` dates the rows' views.
+ */
+export function useRadarState(
+  sdk: FrontendSDK,
+  now: () => number = () => Date.now(),
+): Radar {
+  const state: RadarState = reactive({
+    rows: shallowReactive(new Map<string, RowView>()),
+    domains: shallowReactive(new Map<string, DomainDto>()),
+    jobs: { jobs: [], otherProjectJobs: 0 },
+    meta: { line: { text: "", tryAgain: false, links: [] }, footer: "" },
+    options: DEFAULT_OPTIONS,
+    private: false,
+    pending: { projects: [] },
+    project: NO_PROJECT,
+    pluginVersion: "",
+    settingsLoadFailed: false,
+    loaded: false,
+    view: "results",
+  });
+  // Only the newest snapshot is shown; an older one that answers late is dropped.
+  let asked = 0;
+
+  const viewOf = (r: RowDto): RowView =>
+    rowView(r.result, r.marks, now(), state.project.scopeId !== undefined);
+
+  /** Another project: its rows are not this one's, so nothing is shown until its snapshot arrives. */
+  const switchTo = (projectId: string | undefined): void => {
+    if (projectId === state.project.projectId) return;
+    state.rows.clear();
+    state.domains.clear();
+    state.loaded = false;
+  };
+
+  const apply = (s: Snapshot): void => {
+    state.project = s.project;
+    state.private = s.project.private;
+    state.rows.clear();
+    for (const r of s.rows) state.rows.set(r.result.host, viewOf(r));
+    state.domains.clear();
+    for (const d of s.domains) state.domains.set(d.domain, d);
+    state.jobs = s.jobs;
+    state.meta = s.meta;
+    state.options = s.options;
+    state.pending = s.pending;
+    state.pluginVersion = s.pluginVersion;
+    state.settingsLoadFailed = s.settingsLoadFailed;
+    state.loaded = true;
+  };
+
+  const reload = async (): Promise<void> => {
+    const mine = ++asked;
+    try {
+      const s = await sdk.backend.snapshot();
+      if (mine === asked) apply(s);
+    } catch (e) {
+      if (mine === asked) {
+        sdk.window.showToast(
+          `Hirdman Radar could not load the page: ${messageOf(e)}`,
+          { variant: "error" },
+        );
+      }
+    }
+  };
+
+  const applyRows = (d: RowsDelta): void => {
+    if (d.projectId !== state.project.projectId) return;
+    for (const host of d.removed) state.rows.delete(host);
+    for (const r of d.rows) state.rows.set(r.result.host, viewOf(r));
+  };
+
+  const handles = [
+    sdk.backend.onEvent("radar:rows", applyRows),
+    sdk.backend.onEvent("radar:domains", (d) => {
+      if (d.projectId !== state.project.projectId) return;
+      for (const x of d.domains) state.domains.set(x.domain, x);
+    }),
+    sdk.backend.onEvent("radar:jobs", (j) => {
+      state.jobs = j;
+    }),
+    sdk.backend.onEvent("radar:meta", (m) => {
+      state.meta = m;
+    }),
+    sdk.backend.onEvent("radar:pending", (p) => {
+      state.pending = p;
+    }),
+    sdk.backend.onEvent("radar:project", (p) => {
+      switchTo(p.projectId);
+      state.project = p;
+      state.private = p.private;
+      void reload();
+    }),
+    sdk.projects.onCurrentProjectChange((e) => {
+      // Caido tells first that the old project closed, without an id, then which one opened.
+      if (e.projectId === undefined) return;
+      switchTo(e.projectId);
+      void reload();
+    }),
+  ];
+
+  void reload();
+
+  return {
+    state,
+    sdk,
+    reload,
+    async setPrivate(on: boolean): Promise<void> {
+      state.private = on;
+      try {
+        await sdk.backend.setPrivate(on);
+      } catch (e) {
+        sdk.window.showToast(
+          `The Private project switch could not be saved: ${messageOf(e)}`,
+          { variant: "error" },
+        );
+      }
+    },
+    async setOptions(o: Partial<Options>): Promise<void> {
+      try {
+        state.options = await sdk.backend.setOptions(o);
+      } catch (e) {
+        sdk.window.showToast(
+          `The settings could not be saved: ${messageOf(e)}`,
+          { variant: "error" },
+        );
+      }
+    },
+    openSettings(): void {
+      state.view = "settings";
+      sdk.navigation.goTo(PAGE_PATH);
+    },
+    stop(): void {
+      for (const h of handles) h.stop();
+    },
+  };
+}
