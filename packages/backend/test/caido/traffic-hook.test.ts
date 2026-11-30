@@ -17,7 +17,11 @@ import { TestClock } from "../../../core/test/fakes/test-clock";
 import { check, finding, FORM } from "../../../core/test/support/store-samples";
 import { HISTORY_PAGE, HistoryMarks } from "../../src/caido/history";
 import { MAX_WAITING_STEPS, STEPS_PER_TICK } from "../../src/caido/steps";
-import { installTrafficHook } from "../../src/caido/traffic-hook";
+import {
+  ARRIVAL_READ_MS,
+  installTrafficHook,
+  type ProjectStamp,
+} from "../../src/caido/traffic-hook";
 import { FakeTrafficSdk, type TrafficSpec } from "../fakes/fake-traffic-sdk";
 
 // Ports the Caido side of Java's TrafficWatcherTest, ProxyHighlightTest, HistoryMarksTest and HostTrafficTest; the
@@ -74,6 +78,9 @@ function setup(o: Partial<Options> = {}, start = T0) {
     /** When set, the scope answer comes from here instead of `inScope`. */
     scopeAnswer: undefined as ((host: string) => Promise<boolean>) | undefined,
     trafficChanged: (_projectId: string): void => undefined,
+    /** When set, Caido's answer to whether a stamped project is open comes from here instead of the fake's project. */
+    isCurrent: undefined as
+      ((stamp: ProjectStamp) => Promise<boolean>) | undefined,
     queue: (hosts: readonly string[], projectId: string): TrafficCheck => {
       queued.push({ hosts: [...hosts], projectId });
       return { state: "WAITING", hosts: [...hosts] };
@@ -85,9 +92,20 @@ function setup(o: Partial<Options> = {}, start = T0) {
   const harvests: { domain: string; hosts: string[] }[] = [];
   const redraws: string[] = [];
   let scopeAsked = 0;
+  // The plugin's count of project changes, as it follows the fake's open project.
+  let followed = fake.current;
+  let generation = 0;
+  const projectGeneration = (): number => {
+    if (fake.current !== followed) {
+      followed = fake.current;
+      generation++;
+    }
+    return generation;
+  };
   const hook = installTrafficHook(fake.sdk, {
     storeFor,
     currentProjectId: () => fake.current,
+    projectGeneration,
     options: () => state.options,
     isPrivate: (id) => state.private.has(id),
     inScope: (req) => {
@@ -96,7 +114,12 @@ function setup(o: Partial<Options> = {}, start = T0) {
       return state.scopeAnswer?.(host) ?? Promise.resolve(state.inScope(host));
     },
     // Caido's answer, as a fresh read gives it.
-    isCurrent: (id) => Promise.resolve(fake.current === id),
+    isCurrent: (stamp) =>
+      state.isCurrent?.(stamp) ??
+      Promise.resolve(
+        fake.current === stamp.projectId &&
+          projectGeneration() === stamp.generation,
+      ),
     queue: { checkFromTraffic: (hosts, id) => state.queue(hosts, id) },
     onLogin: (host, page, requestId) => logins.push({ host, page, requestId }),
     onHarvest: (domain, hosts) => harvests.push({ domain, hosts }),
@@ -633,6 +656,73 @@ describe("installTrafficHook", () => {
     await s.drain();
     await s.clock.advance(MIN);
     expect(s.queued).toEqual([]);
+  });
+
+  it("a response of a project left and opened again before Caido answered asks, notes and colours nothing", async () => {
+    const s = setup({ watchTraffic: true, highlight: true, harvest: true });
+    checked(s.store(), "vpn.example.com", "high", 12);
+    // A clean host is never looked up, so only a response can mark its Traffic column.
+    checked(s.store(), "www.example.com", undefined, 0);
+    // Caido's answers are held, and then say yes: the hook's own look at the stamp must still drop the work.
+    const answers: ((v: boolean) => void)[] = [];
+    s.state.isCurrent = () =>
+      new Promise<boolean>((resolve) => {
+        answers.push(resolve);
+      });
+    s.deliver({
+      host: "vpn.example.com",
+      path: "/login",
+      contentType: "text/html",
+      body: `${PASSWORD_PAGE}<a href="https://new.example.com/">x</a>`,
+    });
+    s.deliver({ host: "www.example.com" });
+    s.deliver({ host: "b1.example.com" });
+    s.fake.current = P2;
+    s.deliver({ host: "other.example.org" });
+    s.fake.current = P1;
+    for (const a of answers) a(true);
+    await s.drain();
+    expect(answers).toHaveLength(4);
+    expect(s.scopeAsked()).toBe(0);
+    expect(s.logins).toEqual([]);
+    expect(s.harvests).toEqual([]);
+    expect(s.hook.traffic(P1, "www.example.com")).toBeUndefined();
+    // Before the history walk's first 30 s, which colours what P1's own history holds.
+    expect(s.fake.writes).toEqual([]);
+    await s.clock.advance(MIN);
+    await s.drain();
+    expect(s.queued).toEqual([]);
+  });
+
+  it("a response whose project Caido confirms only after ARRIVAL_READ_MS is left alone", async () => {
+    const s = setup({ watchTraffic: true, highlight: true });
+    checked(s.store(), "vpn.example.com", "high", 12);
+    checked(s.store(), "www.example.com", undefined, 0);
+    const answers: ((v: boolean) => void)[] = [];
+    s.state.isCurrent = () =>
+      new Promise<boolean>((resolve) => {
+        answers.push(resolve);
+      });
+    s.deliver({ host: "vpn.example.com" });
+    s.deliver({ host: "www.example.com" });
+    s.deliver({ host: "b1.example.com" });
+    await s.clock.advance(ARRIVAL_READ_MS + 1);
+    for (const a of answers) a(true);
+    await s.drain();
+    expect(s.scopeAsked()).toBe(0);
+    expect(s.hook.traffic(P1, "www.example.com")).toBeUndefined();
+    expect(s.fake.writes).toEqual([]);
+    // Answered in time, the same responses are noted, asked and coloured.
+    answers.length = 0;
+    const p = s.deliver({ host: "vpn.example.com" });
+    s.deliver({ host: "www.example.com" });
+    s.deliver({ host: "b1.example.com" });
+    await s.clock.advance(ARRIVAL_READ_MS);
+    for (const a of answers) a(true);
+    await s.drain();
+    expect(s.scopeAsked()).toBe(3);
+    expect(s.hook.traffic(P1, "www.example.com")).toBe(true);
+    expect(s.fake.writes).toEqual([{ id: p.id, color: HIGHLIGHT_HIGH }]);
   });
 
   it("aFailedDrainIsLoggedAndTheWatcherGoesOn", async () => {

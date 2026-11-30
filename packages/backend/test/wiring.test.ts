@@ -900,6 +900,57 @@ describe("backend wiring", () => {
     expect(savedHosts(w.fake.db, A)).toEqual(["vpn.example.com"]);
   });
 
+  it("traffic of a Private project, left for the old project while its scope step waits, never lands in or goes out as the old project's", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("vpn.example.com")], []);
+      await repo.setProjectState(A, { scopeId: "s1" });
+      await repo.setProjectState(B, { private: true, scopeId: "s1" });
+    });
+    const w = await started({ db });
+    w.fake.scopes.set("s1", new Set(["b1.example.com", "vpn.example.com"]));
+    await w.fake.call("setOptions", { watchTraffic: true });
+    await advance(w.fake, 500);
+    // The user opens Private B; the plugin still has A. The read B's first response starts is held, so the scope step
+    // queued for it waits while the plugin follows Caido to B and, once the user is back in A, to A again.
+    w.fake.selectProjectSilently(B);
+    const held = w.fake.holdNextRead();
+    const traffic = new FakeTrafficSdk(B);
+    const b1 = traffic.pair({
+      host: "b1.example.com",
+      contentType: "text/html",
+    });
+    w.fake.deliver(b1.request, b1.response);
+    const login = traffic.pair({
+      host: "vpn.example.com",
+      path: "/login",
+      contentType: "text/html",
+      body: '<form><input type="password" name="p"></form><a href="https://new.example.com/">x</a>',
+    });
+    w.fake.deliver(login.request, login.response);
+    await settle();
+    w.fake.selectProjectSilently(A);
+    held.open();
+    await settle();
+    expect(w.fake.current).toBe(A);
+    expect(
+      w.fake.sentEvents<ProjectDto>("radar:project").map((p) => p.projectId),
+    ).toContain(B);
+    // Past the batch's 60 s wait and the drain, with the ticks in A.
+    await advance(w.fake, 65_000, 500);
+    expect(w.fake.scopeAsked.get("b1.example.com")).toBeUndefined();
+    expect(jobPosts(w.fake)).toEqual([]);
+    expect(
+      w.fake.server.sent.filter((s) => (s.body ?? "").includes("b1.example")),
+    ).toEqual([]);
+    // A's table has nothing of B's traffic: no login page, no harvested name, no Traffic mark.
+    const rows = (await w.fake.call("snapshot")).rows;
+    expect(rows.map((r) => [r.result.host, r.result.login])).toEqual([
+      ["vpn.example.com", undefined],
+    ]);
+    expect(rows[0]?.marks.traffic).not.toBe(true);
+    expect(savedHosts(w.fake.db, A)).toEqual(["vpn.example.com"]);
+  });
+
   it("a silent switch to a Private project logs no server check failure", async () => {
     const db = await database(async (repo) => {
       await repo.setProjectState(B, { private: true });

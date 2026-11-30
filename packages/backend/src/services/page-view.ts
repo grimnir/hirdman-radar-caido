@@ -12,6 +12,7 @@ import type {
 } from "shared";
 
 import { describe } from "../caido/logger";
+import type { ProjectStamp } from "../caido/traffic-hook";
 import type { PendingCount } from "../storage/repo";
 
 import { ROWS_EVERY_MS } from "./emitter";
@@ -191,15 +192,22 @@ export class PageView {
     }
   }
 
-  /** The traffic check's scope test of a request; without a scope nothing is in scope. */
-  async requestInScope(req: Request): Promise<boolean> {
-    const before = this.p.currentLoaded()?.id;
-    // Every host the traffic check sends passes here: Caido is asked which project is open, by a read made after this
-    // call, so a project change it did not tell of never lets one project's traffic be checked as another's. Without an
-    // answer nothing is in scope.
+  /**
+   * The traffic check's scope test of a request, for the project stamped when its response came; without a scope
+   * nothing is in scope. Every host the traffic check sends passes here.
+   *
+   * Caido is asked which project is open, by a read made after this call. The request is tested against the stamped
+   * project's scope only when that read finds the stamped project and the plugin saw no project change since the stamp
+   * (RadarPlugin.generation), so a project the user left and came back to while the test waited drops it. Without an
+   * answer nothing is in scope. Caido's Request does not say which project it came in: what this cannot see is a change
+   * that no read of Caido saw, made and undone between the stamp and the hook's first read after the response (see
+   * installTrafficHook's handle, which bounds that read to ARRIVAL_READ_MS).
+   */
+  async requestInScope(req: Request, stamp: ProjectStamp): Promise<boolean> {
     if (!(await this.p.sync())) return false;
+    if (this.p.generation !== stamp.generation) return false;
     const pd = this.p.currentLoaded();
-    if (pd === undefined || pd.id !== before) return false;
+    if (pd === undefined || pd.id !== stamp.projectId) return false;
     const scopeId = pd.scopeId;
     return scopeId !== undefined && this.p.sdk.requests.inScope(req, [scopeId]);
   }

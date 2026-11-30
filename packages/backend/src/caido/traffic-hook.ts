@@ -29,6 +29,23 @@ const HIGHLIGHT_SKIPPED =
 const CHECK_FAILED = "Hirdman Radar: traffic check failed";
 const PROJECT_SKIPPED = "Hirdman Radar: traffic check skipped a project change";
 
+/**
+ * How long after a response the read that confirms its project may take to answer. Caido's Request does not say which
+ * project it came in, so that project is known only from reads of Caido made after it; an answer that comes later says
+ * too little about the moment the response came, and the response is left alone.
+ */
+export const ARRIVAL_READ_MS = 1000;
+
+/**
+ * The project a response came in, as the plugin had it when the handler was given the response: the open project it
+ * followed and how many project changes it had seen (see RadarPlugin.generation). Work deferred past the handler acts
+ * only while both are still the same, so a project left and opened again in between drops it.
+ */
+export interface ProjectStamp {
+  readonly projectId: string;
+  readonly generation: number;
+}
+
 /** The part of Caido's SDK the hook uses. */
 interface TrafficSdk extends HistorySdk {
   readonly events: Pick<
@@ -42,17 +59,22 @@ interface TrafficHookDeps {
   storeFor(projectId: string): ResultStore;
   /** The open project, read on every response; undefined while none is open. */
   currentProjectId(): string | undefined;
+  /** How many times the open project the plugin follows changed; read on every response, so cheap. */
+  projectGeneration(): number;
   /** The settings of the moment, read on every response. */
   options(): Options;
   isPrivate(projectId: string): boolean;
-  /** Whether the request is in the project's scope; asked only for a host whose answer the traffic check wants. */
-  inScope(req: Request): Promise<boolean>;
   /**
-   * Whether the project is still the open one, by a read of Caido made after the call; false when Caido gave no answer.
-   * `currentProjectId` is cached and may still name the project that was left: what a response notes in the table, and
-   * every batch, wait for this.
+   * Whether the request is in the scope of the stamped project; asked only for a host whose answer the traffic check
+   * wants. False unless a read of Caido made after the call finds the stamped project with no project change since.
    */
-  isCurrent(projectId: string): Promise<boolean>;
+  inScope(req: Request, stamp: ProjectStamp): Promise<boolean>;
+  /**
+   * Whether the stamped project is still the open one, by a read of Caido made after the call, with no project change
+   * seen since the stamp; false when Caido gave no answer. `currentProjectId` is cached and may still name the project
+   * that was left: what a response notes in the table, and every batch, wait for this.
+   */
+  isCurrent(stamp: ProjectStamp): Promise<boolean>;
   /** Where a batch of new hosts becomes a host check; JobQueue's checkFromTraffic. */
   readonly queue: {
     checkFromTraffic(hosts: readonly string[], projectId: string): TrafficCheck;
@@ -195,19 +217,29 @@ export function installTrafficHook(
     },
   );
 
+  /** Whether the stamped project is still the one the plugin follows, with no project change seen since the stamp. */
+  function stamped(stamp: ProjectStamp): boolean {
+    return (
+      deps.projectGeneration() === stamp.generation &&
+      deps.currentProjectId() === stamp.projectId
+    );
+  }
+
   /**
-   * The batch's host check, queued only once a fresh read of Caido says its project is still the open one and it is not
-   * Private. Until then it waits, so the next batch waits behind it; a "no" cancels it, so its hosts are let go and
-   * taken again when traffic shows them.
+   * The batch's host check, queued only once a fresh read of Caido says its project is still the open one, with no
+   * project change seen since the drain, and it is not Private. Until then it waits, so the next batch waits behind it;
+   * a "no" cancels it, so its hosts are let go and taken again when traffic shows them.
    */
   function confirmedCheck(hosts: string[], projectId: string): TrafficCheck {
     let job: TrafficCheck | undefined;
     let dropped = false;
-    deps.isCurrent(projectId).then(
+    const stamp = { projectId, generation: deps.projectGeneration() };
+    deps.isCurrent(stamp).then(
       (open) => {
         try {
           if (
             open &&
+            stamped(stamp) &&
             !closed &&
             deps.options().watchTraffic &&
             !deps.isPrivate(projectId)
@@ -268,16 +300,27 @@ export function installTrafficHook(
     }
   });
 
-  /** Queues the scope test of a host whose answer the traffic check wants; only an in-scope answer is noted. */
-  function askScope(request: Request, host: string, store: ResultStore): void {
+  /**
+   * Queues the scope test of a host whose answer the traffic check wants; only an in-scope answer is noted. The test is
+   * made only once the response's project is confirmed (see `handle`), and the answer is noted only while that project
+   * is still the one followed, with no project change seen since the response came.
+   */
+  function askScope(
+    request: Request,
+    host: string,
+    store: ResultStore,
+    stamp: ProjectStamp,
+    confirmed: Promise<boolean>,
+  ): void {
     if (asking.has(host) || !watcher.wantsScope(host)) return;
     asking.add(host);
     const asked = generation;
     const queued = steps.add(REQUEST_SKIPPED, async () => {
       try {
-        const inScope = await deps.inScope(request);
-        // A reset since (another project, or Private ticked): the answer belongs to what was dropped.
-        if (asked !== generation) return;
+        if (!(await confirmed) || !stamped(stamp)) return;
+        const inScope = await deps.inScope(request, stamp);
+        // A reset since (another project, or Private ticked), or a project change: the answer belongs to what was left.
+        if (asked !== generation || !stamped(stamp)) return;
         // The time of the last check is read now: a check that ended while the test waited counts.
         watcher.noteRequest(host, () => inScope, store.peek(host)?.checkedAt);
       } finally {
@@ -322,9 +365,13 @@ export function installTrafficHook(
     }
   }
 
-  /** Queues the colour of a High or Medium host's request; the step leaves a colour the user set. */
+  /**
+   * Queues the colour of a High or Medium host's request; the step leaves a colour the user set, and colours only once
+   * the response's project is confirmed and still the one followed (see `handle`).
+   */
   function highlight(
-    projectId: string,
+    stamp: ProjectStamp,
+    confirmed: Promise<boolean>,
     store: ResultStore,
     request: Request,
     host: string,
@@ -335,7 +382,8 @@ export function installTrafficHook(
     steps.add(HIGHLIGHT_SKIPPED, async () => {
       // Turned off while the step waited: the user wants no colours.
       if (!deps.options().highlight) return;
-      await marks.color(requestId, color, projectId);
+      if (!(await confirmed) || !stamped(stamp)) return;
+      await marks.color(requestId, color, stamp.projectId);
     });
   }
 
@@ -348,32 +396,43 @@ export function installTrafficHook(
     if (host === "") return;
     const options = deps.options();
     const store = deps.storeFor(projectId);
+    // Right after a project change Caido did not tell of, the cached project is the one that was left, and the user may
+    // go back to it before the work below runs. So the project is stamped now, and all of that work waits for a read of
+    // Caido started now, or right after the read under way, that finds the stamped project with no project change seen
+    // in between, within ARRIVAL_READ_MS; each piece checks the stamp again when it acts. Caido's Request does not say
+    // which project it came in: a change made and undone before such a read is not seen, and the time limit bounds
+    // that window.
+    const stamp: ProjectStamp = {
+      projectId,
+      generation: deps.projectGeneration(),
+    };
+    const arrived = deps.clock.now();
+    const confirmed = deps.isCurrent(stamp).then(
+      (open) => open && deps.clock.now() - arrived <= ARRIVAL_READ_MS,
+      (e: unknown) => {
+        logOnce(RESPONSE_SKIPPED, e);
+        return false;
+      },
+    );
     try {
-      askScope(request, host, store);
+      askScope(request, host, store, stamp, confirmed);
     } catch (e) {
       logOnce(REQUEST_SKIPPED, e);
     }
-    // What the response notes in the table waits for Caido to say the project is still the open one: right after a
-    // project change Caido did not tell of, the cached project is the one that was left.
     const seen = seenResponse(request, response, host);
-    deps.isCurrent(projectId).then(
-      (open) => {
-        if (!open || closed) return;
-        try {
-          // Every response's host, whatever the settings: the Traffic column marks it.
-          trafficMarks.seen(projectId, host);
-        } catch (e) {
-          logOnce(REQUEST_SKIPPED, e);
-        }
-        look(store, options, seen);
-      },
-      (e: unknown) => {
-        logOnce(RESPONSE_SKIPPED, e);
-      },
-    );
+    void confirmed.then((open) => {
+      if (!open || closed || !stamped(stamp)) return;
+      try {
+        // Every response's host, whatever the settings: the Traffic column marks it.
+        trafficMarks.seen(projectId, host);
+      } catch (e) {
+        logOnce(REQUEST_SKIPPED, e);
+      }
+      look(store, options, seen);
+    });
     if (options.highlight) {
       try {
-        highlight(projectId, store, request, host);
+        highlight(stamp, confirmed, store, request, host);
       } catch (e) {
         logOnce(HIGHLIGHT_SKIPPED, e);
       }

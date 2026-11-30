@@ -25,7 +25,11 @@ import { caidoProjects } from "../caido/projects";
 import { guardedTransport } from "../caido/radar-guard";
 import { radarRouter } from "../caido/radar-router";
 import { sendTransport } from "../caido/send-transport";
-import { installTrafficHook, type TrafficHook } from "../caido/traffic-hook";
+import {
+  installTrafficHook,
+  type ProjectStamp,
+  type TrafficHook,
+} from "../caido/traffic-hook";
 import type { Db, Log } from "../storage/db";
 import { Repo } from "../storage/repo";
 import { SaveScheduler } from "../storage/save-scheduler";
@@ -132,6 +136,8 @@ export class RadarPlugin {
   private readonly schedule: MetaSchedule;
   private readonly transport: Transport;
   private currentProject: Current | undefined;
+  /** Counts the changes of `currentProject`: see generation. */
+  private projectChanges = 0;
   /** A project change came: the start keeps it rather than what it read. */
   private changeHeard = false;
   private readonly jobStates = new WeakMap<Job, JobState>();
@@ -301,7 +307,7 @@ export class RadarPlugin {
       this.privateChanged(projectId, value);
     });
     // caido-cli 0.59 registers this handler and never calls it (seen live): sync() reads getCurrent as well, on every
-    // API call that needs the project, before each /meta, in the traffic hook's scope step and on the 1 s tick.
+    // API call that needs the project, before each /meta, for the traffic hook's work and on the 1 s tick.
     sdk.events.onProjectChange((_sdk, project) => this.projectChanged(project));
     sdk.events.onFindingCreated((_sdk, finding) =>
       this.view.findingCreated(finding),
@@ -309,10 +315,11 @@ export class RadarPlugin {
     this.hook = installTrafficHook(sdk, {
       storeFor: (projectId) => this.loadedProject(projectId).store,
       currentProjectId: () => this.currentLoaded()?.id,
+      projectGeneration: () => this.generation,
       options: () => this.settings.options(),
       isPrivate: (projectId) => this.switch.isPrivate(projectId),
-      inScope: (req) => this.view.requestInScope(req),
-      isCurrent: (projectId) => this.isCurrent(projectId),
+      inScope: (req, stamp) => this.view.requestInScope(req, stamp),
+      isCurrent: (stamp) => this.isCurrent(stamp),
       queue: this.queue,
       onLogin: (host, _page, requestId) => {
         this.currentLoaded()?.loginRequests.set(host, requestId);
@@ -331,6 +338,14 @@ export class RadarPlugin {
   /** The project open in Caido, as last told. */
   get current(): Current | undefined {
     return this.currentProject;
+  }
+
+  /**
+   * How many times `current` changed to another project, or to none, this session. Every change the plugin sees moves
+   * it, so a project left and opened again (A, B, A) is told from one that stayed open, which comparing ids cannot do.
+   */
+  get generation(): number {
+    return this.projectChanges;
   }
 
   // ----- start, projects and the Private switch -----
@@ -371,14 +386,16 @@ export class RadarPlugin {
 
   // eslint-disable-next-line @typescript-eslint/no-restricted-types -- Caido gives null while no project is open
   private setCurrent(project: Project | null): void {
+    const before = this.currentProject?.id;
     if (project === null) {
       this.currentProject = undefined;
-      return;
+    } else {
+      const id = project.getId();
+      const name = project.getName();
+      this.currentProject = { id, name };
+      this.names.set(id, name);
     }
-    const id = project.getId();
-    const name = project.getName();
-    this.currentProject = { id, name };
-    this.names.set(id, name);
+    if (this.currentProject?.id !== before) this.projectChanges++;
   }
 
   /** The current project once it is loaded; cheap, for the proxy's path. */
@@ -459,11 +476,16 @@ export class RadarPlugin {
   }
 
   /**
-   * Whether the project is the open one, by a read of Caido made after the call; false when Caido gave no answer. For
-   * the traffic hook's notes and batches, which must never land in, or go out as, a project that is no longer open.
+   * Whether the stamped project is the open one, by a read of Caido made after the call, and no project change was seen
+   * since the stamp; false when Caido gave no answer. For the traffic hook's notes and batches, which must never land
+   * in, or go out as, a project that is no longer open, or that was left and opened again since.
    */
-  async isCurrent(projectId: string): Promise<boolean> {
-    return (await this.sync()) && this.current?.id === projectId;
+  async isCurrent(stamp: ProjectStamp): Promise<boolean> {
+    return (
+      (await this.sync()) &&
+      this.generation === stamp.generation &&
+      this.current?.id === stamp.projectId
+    );
   }
 
   /** The current project, loaded; rejects without one, or when Caido did not say which one is open. */
