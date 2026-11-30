@@ -185,6 +185,7 @@ export class RadarPlugin {
           alwaysRescan: s.alwaysRescan,
           recheckNotChecked: s.recheckNotChecked,
           privateProject: this.switch.isPrivate(projectId),
+          directTls: s.directTls,
         };
       },
       events: (text, failure) => {
@@ -693,8 +694,10 @@ export class RadarPlugin {
 
   /** The server line's settings for a project; nothing is sent without an open project or for a Private one. */
   statusOptions(projectId: string | undefined): StatusOptions {
+    const o = this.settings.options();
     return {
-      serverUrl: this.settings.options().serverUrl,
+      serverUrl: o.serverUrl,
+      directTls: o.directTls,
       offForProject:
         projectId === undefined || this.switch.isPrivate(projectId),
     };

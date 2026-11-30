@@ -66,9 +66,21 @@ describe("server line", () => {
       "scan.hirdman.pro",
     );
     expect(l.text).toBe(
-      "Cannot reach scan.hirdman.pro. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off the certificate check in Hirdman Radar > Settings.",
+      "Cannot reach scan.hirdman.pro. The plugin needs internet access, directly or through Caido's upstream proxy.",
     );
     expect(l.tryAgain).toBe(true);
+    expect(l.links).toEqual([]);
+  });
+
+  it("unreachableNamesTheCertificateCheckOnlyWithDirectConnection", () => {
+    const l = serverLineFailed(
+      ApiException.unreachable("refused"),
+      "scan.hirdman.pro",
+      true,
+    );
+    expect(l.text).toBe(
+      "Cannot reach scan.hirdman.pro. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off Direct connection with certificate check in Hirdman Radar > Settings.",
+    );
     expect(l.links).toEqual([
       { label: "Open settings", action: "open-settings" },
     ]);

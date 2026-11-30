@@ -1,4 +1,8 @@
-/** Every status line of the Jobs list. Times of day come from a `formatTime` the caller gives, for the user's zone. */
+/**
+ * Every status line of the Jobs list. Times of day come from a `formatTime` the caller gives, for the user's zone.
+ * Differs from Burp on purpose because the Burp text would be false in Caido:
+ * - cannotReach: names the certificate check only with Direct connection on; the default send transport has none.
+ */
 
 export const SAVED_SCAN =
   ". Not rescanned: the domain was scanned less than an hour ago, so that scan is shown.";
@@ -116,12 +120,16 @@ export function namesSettings(text: string): boolean {
   return text.includes(SETTINGS_PATH);
 }
 
-/** No answer from the server: network, proxy, or a certificate a re-signing proxy made. */
-export function cannotReach(host: string): string {
-  return (
-    `Cannot reach ${host}. The plugin needs internet access, directly or through Caido's upstream proxy.` +
-    ` Behind a proxy that re-signs HTTPS, turn off the certificate check in ${SETTINGS_PATH}.`
-  );
+/**
+ * No answer from the server: network or proxy. Caido exception to Burp's text, which always sent the user to "Verify
+ * TLS": the certificate sentence is true only with Direct connection on (`directTls`); the send transport otherwise has
+ * no certificate check to turn off.
+ */
+export function cannotReach(host: string, directTls = false): string {
+  const base = `Cannot reach ${host}. The plugin needs internet access, directly or through Caido's upstream proxy.`;
+  return directTls
+    ? `${base} Behind a proxy that re-signs HTTPS, turn off Direct connection with certificate check in ${SETTINGS_PATH}.`
+    : base;
 }
 
 /** What a domain scan that hit the server's subdomain limit checked; `listed`: the rest are in the table. */

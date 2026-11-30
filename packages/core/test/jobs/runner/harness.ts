@@ -18,7 +18,7 @@ import { recheck } from "../../fakes/test-jobs";
 const START = Date.parse("2026-11-26T10:00:00Z");
 export const SERVER = "https://scan.example.com";
 export const OFFLINE =
-  "Cannot reach scan.example.com. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off the certificate check in Hirdman Radar > Settings.";
+  "Cannot reach scan.example.com. The plugin needs internet access, directly or through Caido's upstream proxy.";
 export const SAVED =
   ". Not rescanned: the domain was scanned less than an hour ago, so that scan is shown.";
 export const OFF =
@@ -84,6 +84,7 @@ export function options(o: Partial<RunOptions> = {}): RunOptions {
     alwaysRescan: false,
     recheckNotChecked: true,
     privateProject: false,
+    directTls: false,
     ...o,
   };
 }

@@ -34,7 +34,8 @@ const BACKOFF_SECONDS = [2, 4, 8, 16, 30] as const;
  * What to do after a failed call: wait and try again, or give up with a reason for the user. `attemptsUsed` counts
  * the failed tries before this one; the try that just failed is number `attemptsUsed + 1`, and `maxAttempts` tries
  * are made at most. `poll`: the call reads a live server job, so its waits are capped and an unreadable answer is
- * tried again. `waitedOn429Ms` is how long the job already waited on rate limits.
+ * tried again. `waitedOn429Ms` is how long the job already waited on rate limits. `directTls` is the Direct connection
+ * setting: only then does "Cannot reach" name the certificate check.
  */
 export function decideRetry(
   e: ApiException,
@@ -44,6 +45,7 @@ export function decideRetry(
   serverHost: string,
   random: () => number,
   poll: boolean,
+  directTls = false,
 ): RetryDecision {
   if (e.blocked) {
     return fail(e.message);
@@ -68,7 +70,7 @@ export function decideRetry(
       maxAttempts,
       random,
       "Server unreachable",
-      StatusText.cannotReach(serverHost),
+      StatusText.cannotReach(serverHost, directTls),
       poll,
     );
   }

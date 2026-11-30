@@ -69,10 +69,14 @@ export function serverLinePassed(
   return line(parts.join(" "), false);
 }
 
-export function serverLineFailed(e: ApiException, host: string): ServerLine {
+export function serverLineFailed(
+  e: ApiException,
+  host: string,
+  directTls = false,
+): ServerLine {
   switch (e.kind) {
     case "unreachable":
-      return line(cannotReach(host), true);
+      return line(cannotReach(host, directTls), true);
     case "http":
       return line(
         `Cannot connect to the radar server: HTTP ${e.status}.`,
@@ -98,6 +102,8 @@ export interface StatusOptions {
   readonly serverUrl: string;
   /** A private project: nothing is sent. */
   readonly offForProject: boolean;
+  /** Direct connection with certificate check; only then does the "Cannot reach" line name the certificate. */
+  readonly directTls: boolean;
 }
 
 export interface ServerStatusDeps {
@@ -232,7 +238,7 @@ export class ServerStatus {
       this.show(serverLineBadUrl(server));
       return;
     }
-    const done = this.ask(server).then((failed) => {
+    const done = this.ask(server, o.directTls).then((failed) => {
       if (failed !== undefined && check === this.serverCheck) this.show(failed);
     });
     this.track(done);
@@ -240,17 +246,17 @@ export class ServerStatus {
   }
 
   /** Undefined when the server answered: the answer reaches the line through the gate. */
-  private async ask(server: {
-    origin: string;
-    host: string;
-  }): Promise<ServerLine | undefined> {
+  private async ask(
+    server: { origin: string; host: string },
+    directTls: boolean,
+  ): Promise<ServerLine | undefined> {
     try {
       this.d.gate.passed(server.origin, await this.d.meta());
       return undefined;
     } catch (e) {
       if (e instanceof ApiException) {
         this.d.log(`Hirdman Radar: server check failed: ${e.message}`);
-        return serverLineFailed(e, server.host);
+        return serverLineFailed(e, server.host, directTls);
       }
       this.d.log("Hirdman Radar: server check failed", e);
       return SERVER_LINE_UNEXPECTED;

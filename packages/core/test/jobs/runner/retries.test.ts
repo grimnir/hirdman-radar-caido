@@ -11,7 +11,16 @@ import {
   unreachable,
 } from "../../fakes/fake-radar";
 
-import { checks, Harness, hosts, HOUR, OFFLINE, sec, started } from "./harness";
+import {
+  checks,
+  Harness,
+  hosts,
+  HOUR,
+  OFFLINE,
+  options,
+  sec,
+  started,
+} from "./harness";
 
 it("unreachable start retries then fails", async () => {
   const t = new Harness();
@@ -172,4 +181,15 @@ it("another bad request does not ask for the limits", async () => {
   expect(j.state).toBe("FAILED");
   expect(t.count("meta")).toBe(1);
   expect(t.radar.started).toHaveLength(1);
+});
+
+it("unreachable start names the certificate check only with Direct connection on", async () => {
+  const t = new Harness();
+  t.opts = options({ directTls: true });
+  for (let i = 0; i < 5; i++) t.radar.starts.push(unreachable());
+  const j = t.domainJob();
+  await t.run(j);
+  expect(j.status).toBe(
+    `Failed: ${OFFLINE} Behind a proxy that re-signs HTTPS, turn off Direct connection with certificate check in Hirdman Radar > Settings.`,
+  );
 });

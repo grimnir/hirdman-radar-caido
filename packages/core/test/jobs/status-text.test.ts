@@ -135,8 +135,12 @@ it("recheck and hourly limit and large perimeter lines", () => {
 it("settings texts name the Caido page", () => {
   expect(StatusText.SETTINGS_PATH).toBe("Hirdman Radar > Settings");
   expect(
-    StatusText.namesSettings(StatusText.cannotReach("scan.example.com")),
+    StatusText.namesSettings(StatusText.cannotReach("scan.example.com", true)),
   ).toBe(true);
+  // Without Direct connection there is no certificate check to turn off, so the text sends nowhere.
+  expect(
+    StatusText.namesSettings(StatusText.cannotReach("scan.example.com")),
+  ).toBe(false);
   expect(StatusText.namesSettings("nothing")).toBe(false);
 });
 

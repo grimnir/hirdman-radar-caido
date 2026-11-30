@@ -9,7 +9,7 @@ import {
 
 const HOST = "scan.example.com";
 const OFFLINE =
-  "Cannot reach scan.example.com. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off the certificate check in Hirdman Radar > Settings.";
+  "Cannot reach scan.example.com. The plugin needs internet access, directly or through Caido's upstream proxy.";
 const MALFORMED = "Unexpected answer from the server";
 
 const unreachable = (): ApiException =>
@@ -63,6 +63,23 @@ it("backoff sequence", () => {
 it("jitter bounds", () => {
   expect(retry(decide(unreachable(), 0, 5, 0, 0)).afterMs).toBe(1600);
   expect(retry(decide(unreachable(), 0, 5, 0, 1)).afterMs).toBe(2400);
+});
+
+const OFFLINE_DIRECT =
+  "Cannot reach scan.example.com. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off Direct connection with certificate check in Hirdman Radar > Settings.";
+
+it("the certificate check is named only with Direct connection on", () => {
+  const e = unreachable();
+  expect(decideRetry(e, 5, 5, 0, HOST, () => 0.5, false, true)).toEqual({
+    outcome: "fail",
+    reason: OFFLINE_DIRECT,
+  });
+  expect(decideRetry(e, 5, 5, 0, HOST, () => 0.5, false, false)).toEqual({
+    outcome: "fail",
+    reason: OFFLINE,
+  });
+  const r = retry(decideRetry(e, 0, 5, 0, HOST, () => 0.5, false, true));
+  expect(r.reason).toBe("Server unreachable");
 });
 
 it("exhausted unreachable fails", () => {

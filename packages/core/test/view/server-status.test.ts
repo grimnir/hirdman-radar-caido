@@ -24,7 +24,11 @@ class Rig {
   errors: string[] = [];
   causes: unknown[] = [];
   now = 0;
-  options: StatusOptions = { serverUrl: DEFAULT, offForProject: false };
+  options: StatusOptions = {
+    serverUrl: DEFAULT,
+    offForProject: false,
+    directTls: false,
+  };
   /** When set, an answer waits for it. */
   held: (() => void)[] = [];
   hold = false;
@@ -93,15 +97,26 @@ describe("server status", () => {
     r.answer = unreachable();
     await r.status.check();
     expect(r.text).toBe(
-      "Cannot reach scan.hirdman.pro. The plugin needs internet access, directly or through Caido's upstream proxy. Behind a proxy that re-signs HTTPS, turn off the certificate check in Hirdman Radar > Settings.",
+      "Cannot reach scan.hirdman.pro. The plugin needs internet access, directly or through Caido's upstream proxy.",
     );
     expect(r.status.line.tryAgain).toBe(true);
-    expect(r.status.line.links.map((l) => l.action)).toEqual(["open-settings"]);
+    expect(r.status.line.links).toEqual([]);
     r.answer = META;
     await r.status.check();
     expect(r.text).toBe(LIMITS_LINE);
     expect(r.status.line.tryAgain).toBe(false);
     expect(r.status.line.links).toEqual([]);
+  });
+
+  it("unreachableNamesTheCertificateCheckWithDirectConnection", async () => {
+    const r = new Rig();
+    r.options = { serverUrl: DEFAULT, offForProject: false, directTls: true };
+    r.answer = unreachable();
+    await r.status.check();
+    expect(r.text).toContain(
+      "turn off Direct connection with certificate check in Hirdman Radar > Settings.",
+    );
+    expect(r.status.line.links.map((l) => l.action)).toEqual(["open-settings"]);
   });
 
   it("unexpectedServerErrorIsLoggedAndOffersTryAgain", async () => {
@@ -135,7 +150,11 @@ describe("server status", () => {
     r.hold = true;
     r.answer = unreachable();
     const first = r.status.check();
-    r.options = { serverUrl: "http://bad.example", offForProject: false };
+    r.options = {
+      serverUrl: "http://bad.example",
+      offForProject: false,
+      directTls: false,
+    };
     await r.status.check();
     r.held[0]!();
     await first;
@@ -144,7 +163,7 @@ describe("server status", () => {
 
   it("aProjectTurnedOffIsShownWithoutAsking", async () => {
     const r = new Rig();
-    r.options = { serverUrl: DEFAULT, offForProject: true };
+    r.options = { serverUrl: DEFAULT, offForProject: true, directTls: false };
     await r.status.check();
     expect(r.text).toBe(OFF_LINE);
     expect(OFF_FOR_PROJECT.text).toBe(OFF_LINE);
@@ -157,11 +176,11 @@ describe("server status", () => {
     const r = new Rig();
     r.status.watch();
     await r.status.whenIdle();
-    r.options = { serverUrl: DEFAULT, offForProject: true };
+    r.options = { serverUrl: DEFAULT, offForProject: true, directTls: false };
     r.status.watch();
     await r.status.whenIdle();
     expect(r.text.startsWith("Private project")).toBe(true);
-    r.options = { serverUrl: DEFAULT, offForProject: false };
+    r.options = { serverUrl: DEFAULT, offForProject: false, directTls: false };
     r.status.watch();
     await r.status.whenIdle();
     expect(r.metaCalls).toBe(2);
@@ -169,7 +188,11 @@ describe("server status", () => {
 
   it("badServerUrlIsShownWithoutAsking", async () => {
     const r = new Rig();
-    r.options = { serverUrl: "http://example.com", offForProject: false };
+    r.options = {
+      serverUrl: "http://example.com",
+      offForProject: false,
+      directTls: false,
+    };
     await r.status.check();
     expect(r.text).toBe("Server URL must start with https://");
     expect(r.metaCalls).toBe(0);
@@ -184,7 +207,7 @@ describe("server status", () => {
     expect(r.metaCalls).toBe(1);
     // Typing a URL changes it on every key: only the one that stays a second is asked.
     for (const url of ["https://o", "https://ot", "https://other.example"]) {
-      r.options = { serverUrl: url, offForProject: false };
+      r.options = { serverUrl: url, offForProject: false, directTls: false };
       r.now += 300;
       r.status.watch();
     }
@@ -204,7 +227,11 @@ describe("server status", () => {
   it("anAnswerForAnEarlierServerUrlLeavesTheLine", async () => {
     const r = new Rig();
     await r.status.check();
-    r.options = { serverUrl: "https://other.example", offForProject: false };
+    r.options = {
+      serverUrl: "https://other.example",
+      offForProject: false,
+      directTls: false,
+    };
     const before = r.status.line;
     r.gate.passed("https://scan.hirdman.pro", META);
     expect(r.status.line).toBe(before);
@@ -276,7 +303,7 @@ describe("server status", () => {
 
   it("aPrivateProjectRefreshesNothing", async () => {
     const r = new Rig();
-    r.options = { serverUrl: DEFAULT, offForProject: true };
+    r.options = { serverUrl: DEFAULT, offForProject: true, directTls: false };
     await r.status.check();
     r.status.jobFinished();
     r.now += REFRESH_GAP_MS;
@@ -302,6 +329,7 @@ describe("server status", () => {
     const bad: StatusOptions = {
       serverUrl: "http://example.com",
       offForProject: false,
+      directTls: false,
     };
     expect(await r.status.limitsNow(bad)).toBeUndefined();
     expect(r.metaCalls).toBe(3);
@@ -310,7 +338,11 @@ describe("server status", () => {
 
   it("limitsNowAsksNothingInAPrivateProject", async () => {
     const r = new Rig();
-    const off: StatusOptions = { serverUrl: DEFAULT, offForProject: true };
+    const off: StatusOptions = {
+      serverUrl: DEFAULT,
+      offForProject: true,
+      directTls: false,
+    };
     expect(await r.status.limitsNow(off)).toBeUndefined();
     r.options = off;
     expect(await r.status.limitsNow()).toBeUndefined();

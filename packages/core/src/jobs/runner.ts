@@ -52,6 +52,8 @@ export interface RunOptions {
   alwaysRescan: boolean;
   recheckNotChecked: boolean;
   privateProject: boolean;
+  /** Direct connection with certificate check; only then does "Cannot reach" name the certificate. */
+  directTls: boolean;
 }
 
 export interface RunnerDeps {
@@ -1102,6 +1104,7 @@ export class JobRunner {
       c.host,
       this.random,
       poll,
+      c.o.directTls,
     );
     if (d.outcome === "fail") {
       this.error(c, `Hirdman Radar: ${subject(c.job)}: ${e.message}`);
