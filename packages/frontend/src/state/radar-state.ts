@@ -186,6 +186,8 @@ export function useRadarState(
           `The Private project switch could not be saved: ${messageOf(e)}`,
           { variant: "error" },
         );
+        // A refusal before the backend changed anything sends no "radar:project": the box shows what counts.
+        await reload();
       }
     },
     async setOptions(o: Partial<Options>): Promise<void> {

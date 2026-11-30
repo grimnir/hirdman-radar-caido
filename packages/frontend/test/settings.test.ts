@@ -143,6 +143,21 @@ describe("FooterLine", () => {
     ]);
   });
 
+  it("after a refused tick the box shows the backend's switch again", async () => {
+    const fake = new FakeSdk();
+    // Without a project the backend refuses before it changes or sends anything.
+    fake.handlers.setPrivate = () => Promise.reject(new Error("no project"));
+    const radar = await radarOf(fake);
+    const w = show(FooterLine, radar);
+    await w.find("#hr-private").setValue(true);
+    await settle();
+    expect(fake.argsOf("snapshot")).toHaveLength(2);
+    expect(radar.state.private).toBe(false);
+    expect((w.find("#hr-private").element as HTMLInputElement).checked).toBe(
+      false,
+    );
+  });
+
   it("shows the server line, the footer note, the version and the Private tip", async () => {
     const fake = new FakeSdk();
     fake.handlers.snapshot = () =>
