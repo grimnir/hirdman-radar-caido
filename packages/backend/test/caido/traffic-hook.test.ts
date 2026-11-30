@@ -95,6 +95,8 @@ function setup(o: Partial<Options> = {}, start = T0) {
       const host = req.getHost();
       return state.scopeAnswer?.(host) ?? Promise.resolve(state.inScope(host));
     },
+    // Caido's answer, as a fresh read gives it.
+    isCurrent: (id) => Promise.resolve(fake.current === id),
     queue: { checkFromTraffic: (hosts, id) => state.queue(hosts, id) },
     onLogin: (host, page, requestId) => logins.push({ host, page, requestId }),
     onHarvest: (domain, hosts) => harvests.push({ domain, hosts }),
@@ -277,29 +279,35 @@ describe("installTrafficHook", () => {
     expect(rounds[0], per).toBeLessThan(150);
   });
 
-  it("reads the body only for HTML on a known host without a login page", () => {
+  it("reads the body only for HTML on a known host without a login page", async () => {
     // Harvest is off: it has a body rule of its own (any text type, any host), tested in core.
     const s = setup({ harvest: false });
     const store = s.store();
     store.found("example.com", ["a.example.com", "b.example.com"]);
     store.noteLogin("b.example.com", FORM);
-    const reads = (spec: TrafficSpec): number => {
+    // The reads come once Caido says the project is still the open one.
+    const reads = async (spec: TrafficSpec): Promise<number> => {
       const before = s.fake.bodyCalls + s.fake.rawReads;
       s.deliver(spec);
+      await s.drain();
       return s.fake.bodyCalls + s.fake.rawReads - before;
     };
-    expect(reads({ contentType: "text/html", body: "<p>hi</p>" })).toBe(2);
-    expect(reads({ contentType: "application/json", body: "{}" })).toBe(0);
-    expect(reads({ body: "<p>hi</p>" })).toBe(0);
+    expect(await reads({ contentType: "text/html", body: "<p>hi</p>" })).toBe(
+      2,
+    );
+    expect(await reads({ contentType: "application/json", body: "{}" })).toBe(
+      0,
+    );
+    expect(await reads({ body: "<p>hi</p>" })).toBe(0);
     expect(
-      reads({
+      await reads({
         host: "x.example.org",
         contentType: "text/html",
         body: PASSWORD_PAGE,
       }),
     ).toBe(0);
     expect(
-      reads({
+      await reads({
         host: "b.example.com",
         contentType: "text/html",
         body: PASSWORD_PAGE,
@@ -311,6 +319,7 @@ describe("installTrafficHook", () => {
       path: "/signin",
     });
     s.fake.deliverPair(form);
+    await s.drain();
     expect(s.logins).toEqual([
       {
         host: "a.example.com",
@@ -323,7 +332,9 @@ describe("installTrafficHook", () => {
       },
     ]);
     // Its login page is known now: the next page of the host is not read.
-    expect(reads({ contentType: "text/html", body: PASSWORD_PAGE })).toBe(0);
+    expect(await reads({ contentType: "text/html", body: PASSWORD_PAGE })).toBe(
+      0,
+    );
   });
 
   it("traffic check sends nothing in a Private project", async () => {
@@ -513,7 +524,7 @@ describe("installTrafficHook", () => {
     expect(asked).toEqual(["vpn.example.com", "new.example.com"]);
   });
 
-  it("names found in responses are reported by domain, only while the setting is on", () => {
+  it("names found in responses are reported by domain, only while the setting is on", async () => {
     const s = setup({ harvest: false });
     s.store().found("example.com", ["www.example.com"]);
     const spec: TrafficSpec = {
@@ -524,10 +535,12 @@ describe("installTrafficHook", () => {
       headers: { "X-Upstream": "edge.example.com" },
     };
     s.deliver(spec);
+    await s.drain();
     expect(s.harvests).toEqual([]);
     expect(s.store().host("api.example.com")).toBeUndefined();
     s.state.options = { ...s.state.options, harvest: true };
     s.deliver(spec);
+    await s.drain();
     expect(s.harvests).toEqual([
       { domain: "example.com", hosts: ["edge.example.com", "api.example.com"] },
     ]);
@@ -631,6 +644,7 @@ describe("installTrafficHook", () => {
     s.deliver({ host: "a.example.com" });
     await s.drain();
     await s.clock.advance(MIN);
+    await s.drain();
     expect(s.logs).toEqual([
       { message: "Hirdman Radar: traffic check failed", cause: broken },
     ]);
@@ -641,10 +655,11 @@ describe("installTrafficHook", () => {
     s.deliver({ host: "b.example.com" });
     await s.drain();
     await s.clock.advance(MIN);
+    await s.drain();
     expect(s.queued).toEqual([{ hosts: ["b.example.com"], projectId: P1 }]);
   });
 
-  it("every response's host marks the Traffic column, whatever the settings", () => {
+  it("every response's host marks the Traffic column, whatever the settings", async () => {
     const s = setup();
     s.store().found("example.com", [
       "a.example.com",
@@ -655,8 +670,10 @@ describe("installTrafficHook", () => {
     s.deliver({ host: "a.example.com" });
     s.deliver({ host: "B.example.com" });
     s.deliver({ host: "other.example.org" });
+    await s.drain();
     s.fake.switchProject(undefined);
     s.deliver({ host: "c.example.com" });
+    await s.drain();
     expect(s.hook.traffic(P1, "a.example.com")).toBe(true);
     expect(s.hook.traffic(P1, "b.example.com")).toBe(true);
     // Only a host with a row is kept, and nothing without an open project.
@@ -732,7 +749,7 @@ describe("installTrafficHook", () => {
 });
 
 describe("the Traffic column", () => {
-  it("hosts with leaks are looked up one per step with a pause between, and traffic that passes marks a host at once", async () => {
+  it("hosts with leaks are looked up one per step with a pause between, and traffic that passes marks a host once Caido says its project is open", async () => {
     const s = setup();
     s.fake.pair({ host: "b.example.com" });
     for (const host of ["a.example.com", "b.example.com", "c.example.com"]) {
@@ -756,6 +773,7 @@ describe("the Traffic column", () => {
     expect(s.hook.traffic(P1, "clean.example.com")).toBeUndefined();
     expect(s.redraws).toEqual([P1, P1, P1]);
     s.deliver({ host: "a.example.com" });
+    await s.drain();
     expect(s.hook.traffic(P1, "a.example.com")).toBe(true);
     await s.clock.advance(MIN);
     expect(s.lookedUp()).toHaveLength(3);

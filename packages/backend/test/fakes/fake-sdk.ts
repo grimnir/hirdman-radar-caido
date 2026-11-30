@@ -145,6 +145,13 @@ export class FakeSdk {
   readonly scopeAsked = new Map<string, number>();
   /** The next this many scope questions throw, as Caido may while it is busy. */
   scopeFails = 0;
+  /** sdk.projects.getCurrent() rejects while this is set. */
+  currentFails = false;
+  /** sdk.projects.getCurrent() never answers while this is set. */
+  currentHangs = false;
+  /** How many times sdk.projects.getCurrent() was called. */
+  currentReads = 0;
+  private heldRead: Gate<void> | undefined;
   private readonly responseHandlers: ResponseHandler[] = [];
   private readonly projectHandlers: ProjectHandler[] = [];
   private readonly findingHandlers: FindingHandler[] = [];
@@ -201,6 +208,30 @@ export class FakeSdk {
    */
   selectProjectSilently(id: string | undefined): void {
     this.caido.current = id;
+  }
+
+  /**
+   * The next sdk.projects.getCurrent() answers with the project open when it was called, but only once the gate opens:
+   * a read that is under way while the user opens another project.
+   */
+  holdNextRead(): Gate<void> {
+    const g = gate<void>();
+    this.heldRead = g;
+    return g;
+  }
+
+  private readCurrent(): Promise<Project | undefined> {
+    this.currentReads++;
+    if (this.currentHangs)
+      return new Promise<Project | undefined>(() => undefined);
+    if (this.currentFails) return Promise.reject(new Error("Caido is busy"));
+    const id = this.caido.current;
+    const answer = id === undefined ? undefined : this.project(id);
+    const held = this.heldRead;
+    this.heldRead = undefined;
+    return held === undefined
+      ? Promise.resolve(answer)
+      : held.promise.then(() => answer);
   }
 
   /** The user opens another project in Caido. */
@@ -270,12 +301,7 @@ export class FakeSdk {
       },
     },
     projects: {
-      getCurrent: () =>
-        Promise.resolve(
-          this.caido.current === undefined
-            ? undefined
-            : this.project(this.caido.current),
-        ),
+      getCurrent: () => this.readCurrent(),
     },
     graphql: {
       // HTTP History colours, which the traffic hook reads and writes; the rest is the findings fake's.

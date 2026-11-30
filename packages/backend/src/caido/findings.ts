@@ -366,7 +366,7 @@ export class CaidoFindings {
   }
 
   /**
-   * The stored request of the host's login page: the one the traffic noted, else the newest of the last
+   * The stored request of the host's login page: the one the traffic noted (when it is that host's), else the newest of the last
    * LOGIN_CANDIDATES GET requests under the login path whose stored response still shows the noted page, an HTML one
    * first, as Burp's LoginLookup. Undefined when none does (logged once per host in each project) or Caido cannot be
    * read (logged); the finding then shows another request to the host.
@@ -380,7 +380,13 @@ export class CaidoFindings {
     try {
       if (id !== undefined) {
         const noted = await this.sdk.requests.get(id);
-        if (noted !== undefined) return { id, request: noted.request };
+        // Caido's request ids are per project: an id noted in another one can name another host's request here.
+        if (
+          noted !== undefined &&
+          noted.request.getHost().toLowerCase() === host.toLowerCase()
+        ) {
+          return { id, request: noted.request };
+        }
       }
       if (login === undefined) {
         this.logLogin(projectId, host, loginNotNamed(host));

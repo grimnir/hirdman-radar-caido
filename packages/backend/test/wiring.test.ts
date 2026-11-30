@@ -19,7 +19,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 
 import { NOT_WIRED } from "../src/services/api";
-import { NO_PROJECT } from "../src/services/plugin";
+import { NO_PROJECT, PROJECT_UNREAD } from "../src/services/plugin";
 import { type RadarService, startRadar } from "../src/services/radar-service";
 import { Repo } from "../src/storage/repo";
 import { migrate } from "../src/storage/schema";
@@ -200,6 +200,37 @@ async function started(o: Parameters<typeof world>[0] = {}): Promise<World> {
   const w = await world(o);
   worlds.push(w);
   return w;
+}
+
+/**
+ * A, open, and B, Private, both with scope s1 holding a1 and b1, and the traffic check on. Caido's project changes in
+ * these tests come with no event, as in caido-cli 0.59.
+ */
+async function silentSwitchWorld(): Promise<World> {
+  const db = await database(async (repo) => {
+    await repo.setProjectState(A, { scopeId: "s1" });
+    await repo.setProjectState(B, { private: true, scopeId: "s1" });
+  });
+  const w = await started({ db });
+  w.fake.scopes.set("s1", new Set(["a1.example.com", "b1.example.com"]));
+  await w.fake.call("setOptions", { watchTraffic: true });
+  return w;
+}
+
+/** A response of the project's traffic, through the proxy. */
+function deliverTo(fake: FakeSdk, projectId: string, host: string): void {
+  const p = new FakeTrafficSdk(projectId).pair({
+    host,
+    contentType: "text/html",
+  });
+  fake.deliver(p.request, p.response);
+}
+
+/** The bodies of the jobs sent to the radar server. */
+function jobPosts(fake: FakeSdk): string[] {
+  return fake.server.sent
+    .filter((s) => s.method === "POST" && s.path === "/api/v1/jobs")
+    .map((s) => s.body ?? "");
 }
 
 /** The saved row of a host, as the database holds it. */
@@ -751,6 +782,135 @@ describe("backend wiring", () => {
     expect(
       (await w.fake.call("snapshot")).rows.map((r) => r.result.host),
     ).toEqual(["a.example.com"]);
+  });
+
+  it("a host of a project opened while a read of the open project is under way never goes out as the old project's", async () => {
+    const w = await silentSwitchWorld();
+    // A's traffic starts the batch's 60 s wait half-way between two ticks: it drains at 60.5 s.
+    await advance(w.fake, 500);
+    deliverTo(w.fake, A, "a1.example.com");
+    await advance(w.fake, 59_000);
+    // The tick at 60 s reads the open project, A, and its answer is held while the user opens B.
+    const held = w.fake.holdNextRead();
+    await advance(w.fake, 600, 600);
+    w.fake.selectProjectSilently(B);
+    deliverTo(w.fake, B, "b1.example.com");
+    await settle();
+    held.open();
+    await settle();
+    // Past the drain at 60.5 s, and then some.
+    await advance(w.fake, 5500);
+    expect(w.fake.scopeAsked.get("b1.example.com")).toBeUndefined();
+    expect(jobPosts(w.fake)).toEqual([]);
+  });
+
+  it("a traffic batch asks Caido which project is open before it is sent", async () => {
+    const w = await silentSwitchWorld();
+    await advance(w.fake, 500);
+    deliverTo(w.fake, A, "a1.example.com");
+    // 60.2 s: the tick at 60 s found A; B opens before the drain at 60.5 s.
+    await advance(w.fake, 59_700);
+    w.fake.selectProjectSilently(B);
+    await advance(w.fake, 5000);
+    expect(jobPosts(w.fake)).toEqual([]);
+    // The hosts were let go: back in A, traffic shows the host again and it is sent.
+    w.fake.selectProjectSilently(A);
+    await advance(w.fake, 1000);
+    deliverTo(w.fake, A, "a1.example.com");
+    await advance(w.fake, 62_000, 1000);
+    expect(jobPosts(w.fake)[0]).toBe('{"hosts":["a1.example.com"]}');
+  });
+
+  it("an action right after a silent switch waits for a read made after it", async () => {
+    const w = await silentSwitchWorld();
+    const held = w.fake.holdNextRead();
+    await advance(w.fake, 1000, 1000);
+    w.fake.selectProjectSilently(B);
+    const check = rejects(w.fake.call("checkHosts", ["x.example.com"], false));
+    await settle();
+    held.open();
+    expect(await check).toBe(OFF_FOR_PROJECT.text);
+    await advance(w.fake, 5000);
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+  });
+
+  it("while Caido cannot say which project is open, nothing is sent or changed", async () => {
+    const w = await silentSwitchWorld();
+    w.fake.currentFails = true;
+    w.fake.selectProjectSilently(B);
+    deliverTo(w.fake, B, "a1.example.com");
+    expect(
+      await rejects(w.fake.call("checkHosts", ["x.example.com"], false)),
+    ).toBe(PROJECT_UNREAD);
+    expect(await rejects(w.fake.call("setPrivate", false))).toBe(
+      PROJECT_UNREAD,
+    );
+    // Two hours: no traffic batch and no /meta, hourly or otherwise.
+    await advance(w.fake, 2 * 3_600_000, 60_000);
+    expect(w.fake.scopeAsked.get("a1.example.com")).toBeUndefined();
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+    // Caido answers again: B, Private, is followed.
+    w.fake.currentFails = false;
+    await advance(w.fake, 1000);
+    expect(w.fake.sentEvents<ProjectDto>("radar:project").at(-1)).toMatchObject(
+      { projectId: B, private: true },
+    );
+  });
+
+  it("a read of the open project that never answers counts as failed after 5 s", async () => {
+    const w = await silentSwitchWorld();
+    w.fake.currentHangs = true;
+    const check = rejects(w.fake.call("checkHosts", ["x.example.com"], false));
+    const snapshot = w.fake.call("snapshot");
+    await advance(w.fake, 15_000);
+    const outcome = await Promise.race([
+      check,
+      settle().then(() => "still waiting"),
+    ]);
+    expect(outcome).toBe(PROJECT_UNREAD);
+    expect((await snapshot).project.projectId).toBe(A);
+    // Caido answers again: the read under way still times out, and the one after it is answered.
+    w.fake.currentHangs = false;
+    const again = w.fake.call("checkHosts", ["x.example.com"], false);
+    await advance(w.fake, 11_000);
+    await again;
+    expect(jobPosts(w.fake)[0]).toBe('{"hosts":["x.example.com"]}');
+  });
+
+  it("login pages and names in a new project's traffic are not noted on the old project's rows", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("vpn.example.com")], []);
+    });
+    const w = await started({ db });
+    w.fake.selectProjectSilently(B);
+    const p = new FakeTrafficSdk(B).pair({
+      host: "vpn.example.com",
+      path: "/login",
+      contentType: "text/html",
+      body: '<form><input type="password" name="p"></form><a href="https://new.example.com/">x</a>',
+    });
+    w.fake.deliver(p.request, p.response);
+    await advance(w.fake, 1000);
+    w.fake.selectProjectSilently(A);
+    await advance(w.fake, 1000);
+    const rows = (await w.fake.call("snapshot")).rows.map((r) => r.result);
+    expect(rows.map((r) => [r.host, r.login])).toEqual([
+      ["vpn.example.com", undefined],
+    ]);
+    expect(savedHosts(w.fake.db, A)).toEqual(["vpn.example.com"]);
+  });
+
+  it("a silent switch to a Private project logs no server check failure", async () => {
+    const db = await database(async (repo) => {
+      await repo.setProjectState(B, { private: true });
+    });
+    const w = await started({ db });
+    // Just before the hour, when the line asks the server again.
+    await advance(w.fake, 3_599_500, 60_000);
+    w.fake.selectProjectSilently(B);
+    await advance(w.fake, 2000);
+    expect(w.fake.logs.filter((l) => l.startsWith("error"))).toEqual([]);
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
   });
 
   it("without an open project nothing is shown, queued or sent", async () => {

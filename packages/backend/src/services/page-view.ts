@@ -194,9 +194,10 @@ export class PageView {
   /** The traffic check's scope test of a request; without a scope nothing is in scope. */
   async requestInScope(req: Request): Promise<boolean> {
     const before = this.p.currentLoaded()?.id;
-    // Every host the traffic check sends passes here: Caido is asked which project is open, so a project change it did
-    // not tell of never lets one project's traffic be checked as another's. A change found resets the watch.
-    await this.p.sync();
+    // Every host the traffic check sends passes here: Caido is asked which project is open, by a read made after this
+    // call, so a project change it did not tell of never lets one project's traffic be checked as another's. Without an
+    // answer nothing is in scope.
+    if (!(await this.p.sync())) return false;
     const pd = this.p.currentLoaded();
     if (pd === undefined || pd.id !== before) return false;
     const scopeId = pd.scopeId;

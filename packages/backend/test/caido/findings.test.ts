@@ -471,6 +471,23 @@ describe("CaidoFindings", () => {
     ).toBe(mailLogin);
   });
 
+  it("a noted login request of another host is never taken as the login page's", async () => {
+    const w = await world();
+    const login = w.caido.traffic(VPN, "/login", { response: FORM_PAGE });
+    // The same id in this project is another host's request, as after a project switch Caido did not tell of.
+    const other = w.caido.traffic("other.example.com", "/login", {
+      response: FORM_PAGE,
+    });
+    await w.findings.create(
+      P1,
+      plan(withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE)),
+      { force: false, loginRequests: new Map([[VPN, other]]) },
+    );
+    expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(login);
+    const shown = await w.findings.loginExchange(P1, VPN, LOGIN_PAGE, other);
+    expect(shown?.request.getHost()).toBe(VPN);
+  });
+
   it("loginExchange gives the stored login page's request and response, in the open project only", async () => {
     const w = await world();
     w.caido.traffic(VPN, "/login", { response: FORM_PAGE });

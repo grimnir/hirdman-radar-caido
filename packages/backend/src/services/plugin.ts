@@ -46,6 +46,9 @@ import { Settings } from "./settings";
 
 /** What an action that needs an open project says without one. */
 export const NO_PROJECT = "Open a Caido project first.";
+/** Caido did not say which project is open: nothing is sent or changed until it does. */
+export const PROJECT_UNREAD =
+  "Caido did not say which project is open. Try again in a moment.";
 
 const DB_FAILED = "Hirdman Radar: the plugin's database could not be prepared";
 const SETTINGS_FAILED = "Hirdman Radar: the settings could not be read";
@@ -54,6 +57,8 @@ export const NOTICE_SEEN = "noticeSeen";
 const NOTICE_FAILED =
   "Hirdman Radar: whether the first-run notice was dismissed could not be read";
 const PROJECT_FAILED = "Hirdman Radar: the current project could not be read";
+/** How long a read of Caido's current project may take before it counts as failed. */
+const PROJECT_READ_MS = 5000;
 const SWITCH_FAILED =
   "Hirdman Radar: the Private switch of a project could not be read";
 const STATE_FAILED = "Hirdman Radar: the scope of a project could not be read";
@@ -134,7 +139,9 @@ export class RadarPlugin {
   private changes: Promise<void> = Promise.resolve();
   private closed = false;
   /** The read of Caido's current project in flight, if any: see sync. */
-  private syncing: Promise<void> | undefined;
+  private reading: Promise<boolean> | undefined;
+  /** The read that starts once `reading` ends, shared by every caller that came while it ran: see sync. */
+  private nextRead: Promise<boolean> | undefined;
 
   constructor(
     readonly sdk: BackendSDK,
@@ -193,7 +200,7 @@ export class RadarPlugin {
       gate: this.gate,
       meta: async () => {
         // Asked again here: /meta never goes out as a project that is no longer open, or that is Private.
-        await this.sync();
+        if (!(await this.sync())) throw new Error(PROJECT_UNREAD);
         const c = this.current;
         if (c === undefined) throw new Error(NO_PROJECT);
         if (this.switch.isPrivate(c.id)) throw new Error(OFF_FOR_PROJECT.text);
@@ -272,15 +279,21 @@ export class RadarPlugin {
     this.schedule = new MetaSchedule(
       clock,
       () => {
-        // Follows a project change Caido did not tell of within a second, with no call from the page.
-        void this.sync();
-        if (this.currentLoaded() === undefined) return;
-        this.status.watch();
-        this.view.emitProject();
+        // Follows a project change Caido did not tell of within a second, with no call from the page. The line is looked
+        // at once the read is in, so it never asks the server as the project that was left.
+        void this.sync().then((known) => {
+          if (!known || this.closed || this.currentLoaded() === undefined) {
+            return;
+          }
+          this.status.watch();
+          this.view.emitProject();
+        });
       },
       () => {
         // The hour's allowance comes back: the line asks the server again, never in a Private project.
-        this.status.jobFinished();
+        void this.sync().then((known) => {
+          if (known && !this.closed) this.status.jobFinished();
+        });
       },
       this.log,
     );
@@ -299,6 +312,7 @@ export class RadarPlugin {
       options: () => this.settings.options(),
       isPrivate: (projectId) => this.switch.isPrivate(projectId),
       inScope: (req) => this.view.requestInScope(req),
+      isCurrent: (projectId) => this.isCurrent(projectId),
       queue: this.queue,
       onLogin: (host, _page, requestId) => {
         this.currentLoaded()?.loginRequests.set(host, requestId);
@@ -340,8 +354,8 @@ export class RadarPlugin {
       this.log(NOTICE_FAILED, e);
     }
     try {
-      const project = await this.sdk.projects.getCurrent();
-      if (!this.changeHeard) this.setCurrent(project ?? null);
+      const project = await this.readProject();
+      if (!this.changeHeard) this.setCurrent(project);
     } catch (e) {
       this.log(PROJECT_FAILED, e);
     }
@@ -383,30 +397,58 @@ export class RadarPlugin {
   /**
    * Asks Caido which project is open and, when it is not the one the plugin follows, runs the project change (flush,
    * load, radar:project, drain) and waits for it. Caido's onProjectChange cannot be relied on (caido-cli 0.59 never
-   * calls it), so this runs before anything that acts for the current project. Calls made meanwhile share one read.
-   * Never rejects.
+   * calls it), so this runs before anything that acts for the current project. A caller only ever gets a read that
+   * started after it called: while one runs, the callers share the next. True when Caido answered, false when the read
+   * failed or took longer than PROJECT_READ_MS. Never rejects.
    */
-  sync(): Promise<void> {
-    this.syncing ??= this.readCurrent().finally(() => {
-      this.syncing = undefined;
+  sync(): Promise<boolean> {
+    if (this.reading === undefined) {
+      const read: Promise<boolean> = this.readCurrent().finally(() => {
+        if (this.reading === read) this.reading = undefined;
+      });
+      this.reading = read;
+      return read;
+    }
+    // The read under way may have started before the user opened another project.
+    this.nextRead ??= this.reading.then(() => {
+      this.nextRead = undefined;
+      return this.sync();
     });
-    return this.syncing;
+    return this.nextRead;
   }
 
-  private async readCurrent(): Promise<void> {
+  private async readCurrent(): Promise<boolean> {
     // eslint-disable-next-line @typescript-eslint/no-restricted-types -- Caido gives null while no project is open
     let project: Project | null;
     try {
-      project = (await this.sdk.projects.getCurrent()) ?? null;
+      project = await this.readProject();
     } catch (e) {
       this.logOnce(PROJECT_FAILED, `${PROJECT_FAILED}: ${describe(e)}`);
-      return;
+      return false;
     }
     if (project?.getId() !== this.current?.id) {
       await this.projectChanged(project);
     } else {
       // A change the event started is done before the caller goes on.
       await this.changes;
+    }
+    return true;
+  }
+
+  /** sdk.projects.getCurrent(), which rejects when Caido gives no answer within PROJECT_READ_MS. */
+  // eslint-disable-next-line @typescript-eslint/no-restricted-types -- Caido gives null while no project is open
+  private async readProject(): Promise<Project | null> {
+    const timer = new AbortController();
+    try {
+      // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
+      return await Promise.race([
+        this.sdk.projects.getCurrent().then((p) => p ?? null),
+        this.clock.sleep(PROJECT_READ_MS, timer.signal).then(() => {
+          throw new Error(`no answer in ${String(PROJECT_READ_MS / 1000)} s`);
+        }),
+      ]);
+    } finally {
+      timer.abort();
     }
   }
 
@@ -416,9 +458,18 @@ export class RadarPlugin {
     await this.sync();
   }
 
-  /** The current project, loaded; rejects without one. */
+  /**
+   * Whether the project is the open one, by a read of Caido made after the call; false when Caido gave no answer. For
+   * the traffic hook's notes and batches, which must never land in, or go out as, a project that is no longer open.
+   */
+  async isCurrent(projectId: string): Promise<boolean> {
+    return (await this.sync()) && this.current?.id === projectId;
+  }
+
+  /** The current project, loaded; rejects without one, or when Caido did not say which one is open. */
   async here(): Promise<ProjectData> {
-    await this.synced();
+    await this.started;
+    if (!(await this.sync())) throw new Error(PROJECT_UNREAD);
     const c = this.current;
     if (c === undefined) throw new Error(NO_PROJECT);
     return this.projects.get(c.id);

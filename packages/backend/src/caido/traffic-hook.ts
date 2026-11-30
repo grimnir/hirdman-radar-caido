@@ -47,6 +47,12 @@ interface TrafficHookDeps {
   isPrivate(projectId: string): boolean;
   /** Whether the request is in the project's scope; asked only for a host whose answer the traffic check wants. */
   inScope(req: Request): Promise<boolean>;
+  /**
+   * Whether the project is still the open one, by a read of Caido made after the call; false when Caido gave no answer.
+   * `currentProjectId` is cached and may still name the project that was left: what a response notes in the table, and
+   * every batch, wait for this.
+   */
+  isCurrent(projectId: string): Promise<boolean>;
   /** Where a batch of new hosts becomes a host check; JobQueue's checkFromTraffic. */
   readonly queue: {
     checkFromTraffic(hosts: readonly string[], projectId: string): TrafficCheck;
@@ -169,7 +175,7 @@ export function installTrafficHook(
         projectId !== "" &&
         projectId === deps.currentProjectId() &&
         !deps.isPrivate(projectId)
-          ? deps.queue.checkFromTraffic(hosts, projectId)
+          ? confirmedCheck(hosts, projectId)
           : undefined,
     },
     project,
@@ -188,6 +194,44 @@ export function installTrafficHook(
       return batcher;
     },
   );
+
+  /**
+   * The batch's host check, queued only once a fresh read of Caido says its project is still the open one and it is not
+   * Private. Until then it waits, so the next batch waits behind it; a "no" cancels it, so its hosts are let go and
+   * taken again when traffic shows them.
+   */
+  function confirmedCheck(hosts: string[], projectId: string): TrafficCheck {
+    let job: TrafficCheck | undefined;
+    let dropped = false;
+    deps.isCurrent(projectId).then(
+      (open) => {
+        try {
+          if (
+            open &&
+            !closed &&
+            deps.options().watchTraffic &&
+            !deps.isPrivate(projectId)
+          ) {
+            job = deps.queue.checkFromTraffic(hosts, projectId);
+            return;
+          }
+        } catch (e) {
+          deps.log(CHECK_FAILED, e);
+        }
+        dropped = true;
+      },
+      (e: unknown) => {
+        dropped = true;
+        deps.log(CHECK_FAILED, e);
+      },
+    );
+    return {
+      hosts,
+      get state() {
+        return job?.state ?? (dropped ? "CANCELLED" : "WAITING");
+      },
+    };
+  }
 
   /**
    * Resets the watch when the open project changed or went Private since it was last looked at: at start-up, on
@@ -305,17 +349,28 @@ export function installTrafficHook(
     const options = deps.options();
     const store = deps.storeFor(projectId);
     try {
-      // Every response's host, whatever the settings: the Traffic column marks it.
-      trafficMarks.seen(projectId, host);
-    } catch (e) {
-      logOnce(REQUEST_SKIPPED, e);
-    }
-    try {
       askScope(request, host, store);
     } catch (e) {
       logOnce(REQUEST_SKIPPED, e);
     }
-    look(store, options, seenResponse(request, response, host));
+    // What the response notes in the table waits for Caido to say the project is still the open one: right after a
+    // project change Caido did not tell of, the cached project is the one that was left.
+    const seen = seenResponse(request, response, host);
+    deps.isCurrent(projectId).then(
+      (open) => {
+        if (!open || closed) return;
+        try {
+          // Every response's host, whatever the settings: the Traffic column marks it.
+          trafficMarks.seen(projectId, host);
+        } catch (e) {
+          logOnce(REQUEST_SKIPPED, e);
+        }
+        look(store, options, seen);
+      },
+      (e: unknown) => {
+        logOnce(RESPONSE_SKIPPED, e);
+      },
+    );
     if (options.highlight) {
       try {
         highlight(projectId, store, request, host);
