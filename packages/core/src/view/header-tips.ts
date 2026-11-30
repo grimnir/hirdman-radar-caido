@@ -38,8 +38,8 @@ export const HEADER_TIPS: Readonly<Record<ColumnId, string | undefined>> = {
     "Whether Caido has traffic for the host: yes after a request passed Caido or HTTP History holds one, no when" +
     " it holds none, blank until Caido was asked. Worked out here, not saved.",
   Triage:
-    "Your own status for the host: New, In progress, Done, Ignored or Reported. Press F2 on the" +
-    " cell or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved" +
+    "Your own status for the host: New, In progress, Done, Ignored or Reported. Press F2 with" +
+    " rows selected or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved" +
     " in the project and in the JSON export, never sent to the server.",
   Status: "Hover a cell for the time of the last check.",
 };

@@ -49,7 +49,7 @@ it("anything else that looks real stops the run", () => {
     "203.0.113.7",
     "0123456789abcdef0123456789abcdef",
     "api_key: abc",
-    "shop.customer.net",
+    "shop.customer.invalid",
   ]) {
     const doc = `## H\n\`\`\`json\n{"v": "${value}"}\n\`\`\`\n`;
     expect(() => extract(doc), value).toThrow(/fixture h/);

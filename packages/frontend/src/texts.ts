@@ -356,8 +356,8 @@ export const otherProjectJobs = (n: number): string =>
  *   Caido's Files.
  * - "Create findings for selected hosts" is core's label; Burp's says "issues".
  *
- * not ported: Burp's F2 on the Triage cell opens the triage dialog. The table has no cell focus, so "Triage and note..."
- * in the menu is the way in.
+ * differs from Burp on purpose: Burp's F2 opens the triage dialog on a Triage cell. The table has no cell focus, so F2 with
+ * the table focused opens it for the selected rows, as "Triage and note..." in the menu does.
  * not ported: the Send mnemonic (S) of the Send / Cancel dialog; Cancel keeps the keyboard and Escape cancels.
  */
 

@@ -121,7 +121,7 @@ describe("header tips", () => {
       "A login page seen in Caido traffic for this host.",
       "Findings that Caido holds for the host, not counting this plugin's own. Read from Caido when the domain is shown, then kept up to date as new findings come in. Not saved.",
       "Whether Caido has traffic for the host: yes after a request passed Caido or HTTP History holds one, no when it holds none, blank until Caido was asked. Worked out here, not saved.",
-      "Your own status for the host: New, In progress, Done, Ignored or Reported. Press F2 on the cell or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved in the project and in the JSON export, never sent to the server.",
+      "Your own status for the host: New, In progress, Done, Ignored or Reported. Press F2 with rows selected or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved in the project and in the JSON export, never sent to the server.",
       "Hover a cell for the time of the last check.",
     ];
     expect(JAVA_ORDER.map((c) => HEADER_TIPS[c])).toEqual(expected);

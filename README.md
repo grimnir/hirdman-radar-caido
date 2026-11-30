@@ -162,10 +162,12 @@ domain of the project and is never saved.
   `Accept-Encoding` and, for a request with a body, `Content-Type`. The
   transport adds `Host`, `Content-Length` and `Connection`, and `fetch` also adds
   `accept-language: *`. There is no `X-API-Key`, no cookie and no authorization
-  header, because the plugin needs no account. If a rule or plugin in Caido adds
-  cookies, tokens or other credentials to such a request, the plugin stops the
-  job and asks you to exclude the server from those rules, and the answer is
-  dropped. Other added headers are noted in the plugin's log.
+  header, because the plugin needs no account. On the default path, if a rule
+  or plugin in Caido adds cookies, tokens or other credentials to a request, the
+  plugin stops the job, drops the answer and asks you to exclude the server from
+  those rules; other added headers are noted in the plugin's log. Requests sent
+  through `fetch` (the subdomain lookup, and everything with *Direct connection*
+  on) go around Caido's rules and plugins, so nothing is added to them.
 - Triage, notes, login pages seen in traffic, *Start here* scores and the
   *Findings* and *Traffic* columns never go to the server. Exports and *Copy
   diagnostics* send nothing either, and *Send login page to Replay* sends nothing
@@ -176,8 +178,10 @@ domain of the project and is never saved.
   bottom of the Hirdman Radar page. The plugin then sends nothing for that
   project on any path, the limits request included, and a running job stops
   before its next request. The switch belongs to the project and is saved with
-  the plugin's data; if it cannot be read, the project counts as Private. In a
-  Private project, findings carry no link to the server.
+  the plugin's data; if it cannot be read, the project counts as Private. Outside
+  a Private project a finding carries a link to the domain's page on the radar
+  server. The domain name in that link goes to the server only when you click
+  it; in a Private project findings carry no link.
 - When the plugin loads, and after each finished job (never in a Private
   project), it asks the server for the limits, and then once an hour while
   Caido runs. After a domain scan it asks once for the subdomain list, so the

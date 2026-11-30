@@ -5,7 +5,7 @@ import { domainInput, isPublic, normalize, within } from "../../src/index";
 it("normalizesHosts", () => {
   expect(normalize("  VPN.Example.com. ")).toBe("vpn.example.com");
   expect(normalize("xn--80ak6aa92e.com")).toBe("xn--80ak6aa92e.com");
-  expect(normalize("a-1.b2.example.io")).toBe("a-1.b2.example.io");
+  expect(normalize("a-1.b2.example.org")).toBe("a-1.b2.example.org");
 });
 
 it("rejectsBadHosts", () => {
@@ -128,9 +128,9 @@ it("domainInputTakesTheNameOutOfWhatWasPasted", () => {
     "example.com",
   );
   // Browsers read a backslash as a slash, so the name before it is the host, not the one after "@".
-  expect(domainInput("https://target.example.com\\@attacker.org/")).toBe(
-    "target.example.com",
-  );
+  expect(
+    domainInput("https://target.example.com\\@attacker.example.org/"),
+  ).toBe("target.example.com");
   expect(domainInput("example.com\\path")).toBe("example.com");
   // Protocol-relative links from HTML source, and names in national scripts as DNS has them.
   expect(domainInput("//cdn.example.com/x.js")).toBe("cdn.example.com");

@@ -28,6 +28,7 @@ It needs Caido 0.60 or newer.
 - A *Hirdman Radar* tab in the request views of HTTP History, Replay, Sitemap,
   Automate and Findings, icons for risky hosts in Sitemap and, as an option,
   colours in HTTP History.
+- F2 with the table focused opens the triage dialog for the selected rows.
 - The row menu: check, check again, check the most important, *Send login page to
   Replay*, *Send hosts to Files*, copy as CSV, URLs or for a report, and triage
   status and note for each host.

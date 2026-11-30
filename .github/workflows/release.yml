@@ -54,6 +54,7 @@ jobs:
             exit 1
           fi
           umask 077
+          trap 'rm -f private_key.pem' EXIT
           printf '%s\n' "$PRIVATE_KEY" > private_key.pem
           openssl pkeyutl -sign -inkey private_key.pem -out plugin_package.zip.sig -rawin -in plugin_package.zip
           rm -f private_key.pem
