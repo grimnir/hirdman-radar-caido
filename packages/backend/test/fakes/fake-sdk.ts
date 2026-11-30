@@ -195,6 +195,14 @@ export class FakeSdk {
     } as unknown as Project;
   }
 
+  /**
+   * The user opens another project, and Caido does not call the backend's onProjectChange handler, as caido-cli 0.59
+   * did live: sdk.projects.getCurrent() answers with the new project, nothing more.
+   */
+  selectProjectSilently(id: string | undefined): void {
+    this.caido.current = id;
+  }
+
   /** The user opens another project in Caido. */
   async switchProject(id: string | undefined): Promise<void> {
     this.caido.current = id;

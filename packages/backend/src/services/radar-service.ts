@@ -94,7 +94,7 @@ export class RadarService implements RadarApi {
   }
 
   async snapshot(): Promise<Snapshot> {
-    await this.started;
+    await this.p.synced();
     const c = this.p.current;
     const pd = c === undefined ? undefined : await this.p.projects.get(c.id);
     return this.p.view.snapshot(pd);
@@ -219,13 +219,13 @@ export class RadarService implements RadarApi {
   }
 
   async cancelJob(id: number): Promise<void> {
-    await this.started;
+    await this.p.synced();
     const job = this.jobOf(id);
     if (job !== undefined) this.p.queue.cancel(job);
   }
 
   async retryJob(id: number): Promise<void> {
-    await this.started;
+    await this.p.synced();
     const job = this.jobOf(id);
     if (job === undefined) return;
     if (job.state === "RETRYING") this.p.queue.retryNow(job);
@@ -234,7 +234,7 @@ export class RadarService implements RadarApi {
 
   /** The finished jobs of the current project; other projects' jobs stay. */
   async removeFinished(): Promise<void> {
-    await this.started;
+    await this.p.synced();
     const project = this.p.current?.id;
     for (const j of this.p.queue.jobs()) {
       if (j.projectId === project && jobStateFinished(j.state)) {
@@ -317,12 +317,12 @@ export class RadarService implements RadarApi {
   }
 
   async getOptions(): Promise<Options> {
-    await this.started;
+    await this.p.synced();
     return this.p.settings.options();
   }
 
   async setOptions(o: Partial<Options>): Promise<Options> {
-    await this.started;
+    await this.p.synced();
     try {
       return await this.p.settings.update(o);
     } finally {
@@ -370,7 +370,7 @@ export class RadarService implements RadarApi {
   }
 
   async diagnostics(): Promise<string> {
-    await this.started;
+    await this.p.synced();
     const c = this.p.current;
     const pd = c === undefined ? undefined : await this.p.projects.get(c.id);
     let orphanProjects = 0;

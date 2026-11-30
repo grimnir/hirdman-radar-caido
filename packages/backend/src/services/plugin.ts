@@ -127,6 +127,8 @@ export class RadarPlugin {
   // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
   private changes: Promise<void> = Promise.resolve();
   private closed = false;
+  /** The read of Caido's current project in flight, if any: see sync. */
+  private syncing: Promise<void> | undefined;
 
   constructor(
     readonly sdk: BackendSDK,
@@ -183,9 +185,12 @@ export class RadarPlugin {
     this.status = new ServerStatus({
       options: () => this.statusOptions(this.current?.id),
       gate: this.gate,
-      meta: () => {
+      meta: async () => {
+        // Asked again here: /meta never goes out as a project that is no longer open, or that is Private.
+        await this.sync();
         const c = this.current;
-        if (c === undefined) return Promise.reject(new Error(NO_PROJECT));
+        if (c === undefined) throw new Error(NO_PROJECT);
+        if (this.switch.isPrivate(c.id)) throw new Error(OFF_FOR_PROJECT.text);
         return this.radar(this.settings.options().serverUrl, c.id).meta();
       },
       log: this.log,
@@ -261,6 +266,8 @@ export class RadarPlugin {
     this.schedule = new MetaSchedule(
       clock,
       () => {
+        // Follows a project change Caido did not tell of within a second, with no call from the page.
+        void this.sync();
         if (this.currentLoaded() === undefined) return;
         this.status.watch();
         this.view.emitProject();
@@ -274,6 +281,8 @@ export class RadarPlugin {
     this.switch.addListener((projectId, value) => {
       this.privateChanged(projectId, value);
     });
+    // caido-cli 0.59 registers this handler and never calls it (seen live): sync() reads getCurrent as well, on every
+    // API call that needs the project, before each /meta, in the traffic hook's scope step and on the 1 s tick.
     sdk.events.onProjectChange((_sdk, project) => this.projectChanged(project));
     sdk.events.onFindingCreated((_sdk, finding) =>
       this.view.findingCreated(finding),
@@ -359,9 +368,45 @@ export class RadarPlugin {
     return pd;
   }
 
+  /**
+   * Asks Caido which project is open and, when it is not the one the plugin follows, runs the project change (flush,
+   * load, radar:project, drain) and waits for it. Caido's onProjectChange cannot be relied on (caido-cli 0.59 never
+   * calls it), so this runs before anything that acts for the current project. Calls made meanwhile share one read.
+   * Never rejects.
+   */
+  sync(): Promise<void> {
+    this.syncing ??= this.readCurrent().finally(() => {
+      this.syncing = undefined;
+    });
+    return this.syncing;
+  }
+
+  private async readCurrent(): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-restricted-types -- Caido gives null while no project is open
+    let project: Project | null;
+    try {
+      project = (await this.sdk.projects.getCurrent()) ?? null;
+    } catch (e) {
+      this.logOnce(PROJECT_FAILED, `${PROJECT_FAILED}: ${describe(e)}`);
+      return;
+    }
+    if (project?.getId() !== this.current?.id) {
+      await this.projectChanged(project);
+    } else {
+      // A change the event started is done before the caller goes on.
+      await this.changes;
+    }
+  }
+
+  /** Waits for the start and for Caido's current project: see sync. */
+  async synced(): Promise<void> {
+    await this.started;
+    await this.sync();
+  }
+
   /** The current project, loaded; rejects without one. */
   async here(): Promise<ProjectData> {
-    await this.started;
+    await this.synced();
     const c = this.current;
     if (c === undefined) throw new Error(NO_PROJECT);
     return this.projects.get(c.id);

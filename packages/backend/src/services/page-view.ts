@@ -191,12 +191,15 @@ export class PageView {
   }
 
   /** The traffic check's scope test of a request; without a scope nothing is in scope. */
-  requestInScope(req: Request): Promise<boolean> {
-    const scopeId = this.p.currentLoaded()?.scopeId;
-    const inScope =
-      scopeId !== undefined && this.p.sdk.requests.inScope(req, [scopeId]);
-    // eslint-disable-next-line compat/compat -- the plugin runs in Caido's modern JavaScript runtime
-    return Promise.resolve(inScope);
+  async requestInScope(req: Request): Promise<boolean> {
+    const before = this.p.currentLoaded()?.id;
+    // Every host the traffic check sends passes here: Caido is asked which project is open, so a project change it did
+    // not tell of never lets one project's traffic be checked as another's. A change found resets the watch.
+    await this.p.sync();
+    const pd = this.p.currentLoaded();
+    if (pd === undefined || pd.id !== before) return false;
+    const scopeId = pd.scopeId;
+    return scopeId !== undefined && this.p.sdk.requests.inScope(req, [scopeId]);
   }
 
   /** The Traffic column changed: the rows whose flag differs from what the page has are sent again. */

@@ -701,6 +701,56 @@ describe("backend wiring", () => {
     expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
   });
 
+  it("the plugin follows Caido's current project when Caido does not tell it of the change", async () => {
+    // caido-cli 0.59 registers the backend's project-change handler and never calls it: only getCurrent changes.
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+      await repo.setProjectState(A, { scopeId: "s1" });
+      await repo.setProjectState(B, { private: true, scopeId: "s1" });
+    });
+    const w = await started({ db, names: { [A]: "Alpha", [B]: "Beta" } });
+    w.fake.scopes.set("s1", new Set(["new.example.com"]));
+    await w.fake.call("setOptions", { watchTraffic: true });
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+
+    w.fake.selectProjectSilently(B);
+    // B's traffic right after the switch is never taken for A's.
+    const traffic = new FakeTrafficSdk(B);
+    for (let i = 0; i < 3; i++) {
+      const p = traffic.pair({
+        host: "new.example.com",
+        contentType: "text/html",
+      });
+      w.fake.deliver(p.request, p.response);
+    }
+    // The next call finds B, which is Private: nothing is shown of A and nothing is sent.
+    const snap = await w.fake.call("snapshot");
+    expect(snap.project).toMatchObject({
+      projectId: B,
+      projectName: "Beta",
+      private: true,
+    });
+    expect(snap.rows).toEqual([]);
+    expect(
+      await rejects(w.fake.call("findAndCheck", "example.com", false)),
+    ).toBe(PRIVATE_HINT);
+    expect(
+      await rejects(w.fake.call("checkHosts", ["x.example.com"], false)),
+    ).toBe(OFF_FOR_PROJECT.text);
+    await advance(w.fake, 2 * 3_600_000, 60_000);
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+
+    // Back to A with no call at all: the clock's tick finds it and tells the page.
+    w.fake.selectProjectSilently(A);
+    await advance(w.fake, 1000);
+    expect(w.fake.sentEvents<ProjectDto>("radar:project").at(-1)).toMatchObject(
+      { projectId: A, projectName: "Alpha", private: false },
+    );
+    expect(
+      (await w.fake.call("snapshot")).rows.map((r) => r.result.host),
+    ).toEqual(["a.example.com"]);
+  });
+
   it("without an open project nothing is shown, queued or sent", async () => {
     const w = await started({ current: undefined });
     const snap = await w.fake.call("snapshot");
