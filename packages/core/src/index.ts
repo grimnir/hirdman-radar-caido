@@ -293,3 +293,36 @@ export {
   targetLists,
   URLS_FILE,
 } from "./export/targets";
+export {
+  COLUMNS,
+  type ColumnId,
+  dbText,
+  freshBreach,
+  latestText,
+  leaksOutOfScope,
+  previousText,
+  type RowMarks,
+  type RowView,
+  rowView,
+  sourcesText,
+  startHereOrder,
+  statusText,
+  triageText,
+  utcMinute,
+} from "./view/columns";
+export {
+  filterRows,
+  SHOW_FILTERS,
+  type ShowFilter,
+  showFilterLabel,
+  showFilterMonths,
+} from "./view/results-filter";
+export { parseQuery, QUERY_NONE, type RowQuery } from "./view/row-query";
+export {
+  agoText,
+  FULL_CHECK,
+  FULL_CHECK_URL,
+  fullCheckText,
+  hostLines,
+  suggestsFullCheck,
+} from "./view/host-view";
