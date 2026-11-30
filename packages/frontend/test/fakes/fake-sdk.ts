@@ -70,6 +70,7 @@ export function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     pending: { projects: [] },
     pluginVersion: "0.3.0",
     settingsLoadFailed: false,
+    noticeSeen: false,
     ...over,
   };
 }
@@ -86,7 +87,10 @@ export class FakeSdk {
   readonly sidebar: { name: string; path: string }[] = [];
   readonly settingsSlots: { slot: string; content: unknown }[] = [];
   readonly goTo: unknown[] = [];
-  handlers: Handlers = { snapshot: () => snapshot() };
+  handlers: Handlers = {
+    snapshot: () => snapshot(),
+    getOptions: () => snapshot().options,
+  };
 
   private readonly listeners = new Map<string, ((p: unknown) => void)[]>();
   private readonly projectListeners: ((e: {

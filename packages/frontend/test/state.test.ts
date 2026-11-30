@@ -130,6 +130,24 @@ describe("useRadarState", () => {
     expect(radar.state.rows.size).toBe(1);
   });
 
+  it("late row deltas of the old project do not refill the rows once Caido opens another", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.snapshot = () => snapshot({ rows: [row("a.example.com")] });
+    const radar = await loaded(fake);
+    fake.handlers.snapshot = () => new Promise(() => undefined);
+    fake.changeProject(PROJECT_B);
+    await settle();
+    expect(radar.state.project.projectId).toBe(PROJECT_B);
+    expect(radar.state.loaded).toBe(false);
+    fake.emit("radar:rows", {
+      projectId: PROJECT_A,
+      rows: [row("late.example.com")],
+      removed: [],
+    });
+    await settle();
+    expect(radar.state.rows.size).toBe(0);
+  });
+
   it("uses only the newest of two snapshots", async () => {
     const fake = new FakeSdk();
     const radar = await loaded(fake);

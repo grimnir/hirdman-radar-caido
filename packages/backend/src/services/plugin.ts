@@ -49,6 +49,10 @@ export const NO_PROJECT = "Open a Caido project first.";
 
 const DB_FAILED = "Hirdman Radar: the plugin's database could not be prepared";
 const SETTINGS_FAILED = "Hirdman Radar: the settings could not be read";
+/** The settings-table key of the first-run notice's "Got it", Burp's NOTICE_SEEN preference. */
+export const NOTICE_SEEN = "noticeSeen";
+const NOTICE_FAILED =
+  "Hirdman Radar: whether the first-run notice was dismissed could not be read";
 const PROJECT_FAILED = "Hirdman Radar: the current project could not be read";
 const SWITCH_FAILED =
   "Hirdman Radar: the Private switch of a project could not be read";
@@ -113,6 +117,8 @@ export class RadarPlugin {
   readonly switchLoadFailed = new Set<string>();
   /** The saved settings could not be read at start. */
   settingsLoadFailed = false;
+  /** "Got it" was pressed on the first-run notice; kept in the settings table, as Burp kept it in its preferences. */
+  noticeSeen = false;
 
   private readonly db: Db;
   private readonly pending: PendingFindings;
@@ -326,6 +332,12 @@ export class RadarPlugin {
     } catch (e) {
       this.settingsLoadFailed = true;
       this.log(SETTINGS_FAILED, e);
+    }
+    try {
+      // Unread or unset, the notice shows, as Burp's did without the preference.
+      this.noticeSeen = (await this.repo.getSetting(NOTICE_SEEN)) === true;
+    } catch (e) {
+      this.log(NOTICE_FAILED, e);
     }
     try {
       const project = await this.sdk.projects.getCurrent();

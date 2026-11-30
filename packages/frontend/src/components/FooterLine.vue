@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { serverHost } from "core";
+import Button from "primevue/button";
 import Checkbox from "primevue/checkbox";
 import { computed } from "vue";
 
-import { PRIVATE_LABEL, privateTip, projectNotes } from "@/state/page-texts";
 import type { Radar } from "@/state/radar-state";
+import {
+  OPEN_SETTINGS,
+  PRIVATE_LABEL,
+  privateTip,
+  projectNotes,
+  SETTINGS_TIP,
+  TRY_AGAIN,
+  VERSION_TIP,
+} from "@/texts";
 
 const { radar } = defineProps<{ radar: Radar }>();
 const s = radar.state;
@@ -13,7 +22,6 @@ const SITE = "https://hirdman.pro";
 /** The site with source tags, so visits from Caido can be told apart. */
 const SITE_LINK =
   "https://hirdman.pro/?utm_source=caido&utm_medium=plugin&utm_content=footer";
-const SETTINGS_TIP = "Opens Hirdman Radar > Settings.";
 
 const tip = computed(() => privateTip(serverHost(s.options)));
 const notes = computed(() => projectNotes(s.project));
@@ -31,7 +39,16 @@ const isPrivate = computed({
 <template>
   <div class="flex flex-col gap-1 px-2 py-1 text-sm">
     <div class="flex items-center gap-3">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
+      <div data-server-row class="flex min-w-0 flex-1 items-center gap-2">
+        <!-- Before the line, as in Burp, so a long reason never pushes it out of sight. -->
+        <Button
+          v-if="s.meta.line.tryAgain"
+          data-try-again
+          :label="TRY_AGAIN"
+          size="small"
+          class="shrink-0"
+          @click="radar.checkServer()"
+        />
         <span data-server-line class="truncate" :title="s.meta.line.text">{{
           s.meta.line.text
         }}</span>
@@ -55,9 +72,15 @@ const isPrivate = computed({
         >
       </div>
       <div class="flex shrink-0 items-center gap-1">
-        <Checkbox v-model="isPrivate" input-id="hr-private" binary />
+        <!-- Until the opened project's snapshot arrives, a tick would land on a project the page does not show. -->
+        <Checkbox
+          v-model="isPrivate"
+          input-id="hr-private"
+          binary
+          :disabled="!s.loaded"
+        />
         <label for="hr-private" :title="tip">{{ PRIVATE_LABEL }}</label>
-        <span :title="tip">(?)</span>
+        <span data-private-help :title="tip">(?)</span>
       </div>
     </div>
     <div class="flex items-center gap-3 text-surface-400">
@@ -71,9 +94,9 @@ const isPrivate = computed({
         :title="SETTINGS_TIP"
         @click="radar.openSettings()"
       >
-        Open settings
+        {{ OPEN_SETTINGS }}
       </button>
-      <span data-version class="shrink-0" title="Plugin version."
+      <span data-version class="shrink-0" :title="VERSION_TIP"
         >Hirdman Radar {{ s.pluginVersion }}</span
       >
       <a

@@ -30,6 +30,8 @@ const METHODS: Record<keyof RadarApi, true> = {
   diagnostics: true,
   loginExchange: true,
   hostFacts: true,
+  checkServer: true,
+  dismissNotice: true,
 };
 
 type Callback = (sdk: unknown, ...args: unknown[]) => unknown;

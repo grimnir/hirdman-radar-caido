@@ -128,6 +128,8 @@ export interface Snapshot {
   readonly pluginVersion: string;
   /** The saved settings could not be read at start: the plugin runs on the defaults. */
   readonly settingsLoadFailed: boolean;
+  /** "Got it" was pressed on the first-run notice, in any project. */
+  readonly noticeSeen: boolean;
 }
 
 /** The files of the Export menu: JSON, CSV, JSON Lines, the three target lists and the Markdown summary. */

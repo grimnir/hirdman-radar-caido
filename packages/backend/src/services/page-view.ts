@@ -144,6 +144,7 @@ export class PageView {
       pending: this.pendingDto,
       pluginVersion: this.p.version,
       settingsLoadFailed: this.p.settingsLoadFailed,
+      noticeSeen: this.p.noticeSeen,
     };
   }
 

@@ -507,6 +507,8 @@ describe("backend wiring", () => {
       diagnostics: () => w.fake.call("diagnostics"),
       loginExchange: () => w.fake.call("loginExchange", "x"),
       hostFacts: () => w.fake.call("hostFacts", "x"),
+      checkServer: () => w.fake.call("checkServer"),
+      dismissNotice: () => w.fake.call("dismissNotice"),
     };
     for (const [name, call] of Object.entries(calls)) {
       const outcome = await call().then(
@@ -538,7 +540,7 @@ describe("backend wiring", () => {
       radar,
       repo: new Repo(db, { clock: fake.clock, log: () => undefined }),
     });
-    expect(fake.registered.size).toBe(23);
+    expect(fake.registered.size).toBe(25);
     const snap = fake.call("snapshot");
     await settle();
     let shown = false;
@@ -1024,6 +1026,51 @@ describe("backend wiring", () => {
     expect(capped.hosts).toContain("late.example.com");
     expect(capped.hosts).not.toContain("later.example.com");
     expect(w.fake.logs).toContain(`log ${SCOPE_REQUESTS_LEFT_OUT}`);
+  });
+
+  it("checkServer asks the server again, as Burp's Try again did", async () => {
+    const w = await started({
+      before: (fake) => {
+        fake.server.override = () => json({ error: "busy" }, 503);
+      },
+    });
+    const failed = (await w.fake.call("snapshot")).meta.line;
+    expect(failed.tryAgain).toBe(true);
+    w.fake.server.override = undefined;
+    await w.fake.call("checkServer");
+    await settle();
+    expect(w.fake.server.log()).toEqual([
+      "GET /api/v1/meta",
+      "GET /api/v1/meta",
+    ]);
+    const line = (await w.fake.call("snapshot")).meta.line;
+    expect(line.tryAgain).toBe(false);
+    expect(line.text).toContain("Free limits");
+  });
+
+  it("checkServer sends nothing in a Private project or without an open project", async () => {
+    const w = await started();
+    await w.fake.call("setPrivate", true);
+    await w.fake.call("checkServer");
+    await settle();
+    expect(w.fake.server.log()).toEqual(["GET /api/v1/meta"]);
+    expect((await w.fake.call("snapshot")).meta.line).toEqual(OFF_FOR_PROJECT);
+
+    const none = await started({ current: undefined });
+    await none.fake.call("checkServer");
+    await settle();
+    expect(none.fake.server.log()).toEqual([]);
+  });
+
+  it("the first-run notice stays dismissed once Got it is pressed, across a reload", async () => {
+    const db = await database();
+    const w = await started({ db });
+    expect((await w.fake.call("snapshot")).noticeSeen).toBe(false);
+    await w.fake.call("dismissNotice");
+    expect((await w.fake.call("snapshot")).noticeSeen).toBe(true);
+    w.radar.close();
+    const again = await started({ db });
+    expect((await again.fake.call("snapshot")).noticeSeen).toBe(true);
   });
 
   it("a settings or Private switch read that fails is shown, and the switch is read again when the project opens", async () => {

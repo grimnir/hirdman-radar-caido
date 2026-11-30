@@ -95,8 +95,8 @@ describe("SettingsPage", () => {
     fake.handlers.snapshot = () => snapshot({ settingsLoadFailed: true });
     const w = show(SettingsPage, await radarOf(fake));
     expect(w.find("[data-settings-load-failed]").text()).toBe(
-      "The saved settings could not be read, so the defaults are shown. A change here replaces the saved settings. " +
-        "Details are in Caido's plugin logs.",
+      "The saved settings could not be read, so the defaults are shown. A setting changed here replaces its saved " +
+        "value. Details are in Caido's plugin logs.",
     );
     const ok = show(SettingsPage, await radarOf(new FakeSdk()));
     expect(ok.find("[data-settings-load-failed]").exists()).toBe(false);
@@ -114,6 +114,82 @@ describe("SettingsPage", () => {
         variant: "error",
       },
     ]);
+  });
+
+  it("after a refused save the page shows the settings the backend now uses", async () => {
+    const fake = new FakeSdk();
+    // The backend takes a change at once and only then writes it; the write fails.
+    let inForce: Options = DEFAULT_OPTIONS;
+    fake.handlers.setOptions = (o) => {
+      inForce = { ...inForce, ...o };
+      return Promise.reject(new Error("disk full"));
+    };
+    fake.handlers.getOptions = () => inForce;
+    const radar = await radarOf(fake);
+    const w = show(SettingsPage, radar);
+    await w.find("#hr-setting-highlight").setValue(true);
+    await settle();
+    expect(fake.argsOf("getOptions")).toHaveLength(1);
+    expect(radar.state.options.highlight).toBe(true);
+    expect(
+      (w.find("#hr-setting-highlight").element as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  it("the lowest severity is chosen from High, Medium and Low and saved as a level", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.setOptions = (o) => ({ ...DEFAULT_OPTIONS, ...o });
+    const radar = await radarOf(fake);
+    const w = mount(SettingsPage, {
+      props: { radar },
+      attachTo: document.body,
+      global: { plugins: [[PrimeVue, { unstyled: true, pt: Classic }]] },
+    });
+    await w
+      .find('[data-setting="lowest"] [data-pc-name="select"]')
+      .trigger("click");
+    await settle();
+    const options = Array.from(
+      document.body.querySelectorAll('[data-pc-section="option"]'),
+    );
+    expect(options.map((o) => o.textContent?.trim())).toEqual([
+      "High",
+      "Medium",
+      "Low",
+    ]);
+    (options[0] as HTMLElement).click();
+    await settle();
+    expect(fake.argsOf("setOptions")).toEqual([[{ lowest: "HIGH" }]]);
+    expect(radar.state.options.lowest).toBe("HIGH");
+    w.unmount();
+  });
+
+  it("attempts are saved as a number kept within 1 to 10", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.setOptions = (o) => ({ ...DEFAULT_OPTIONS, ...o });
+    const radar = await radarOf(fake);
+    const w = show(SettingsPage, radar);
+    const field = w.find<HTMLInputElement>("#hr-setting-attempts");
+    field.element.value = "15";
+    await field.trigger("blur");
+    await settle();
+    expect(fake.argsOf("setOptions")).toEqual([[{ attempts: 10 }]]);
+    expect(w.find<HTMLInputElement>("#hr-setting-attempts").element.value).toBe(
+      "10",
+    );
+  });
+
+  it("an emptied attempts field shows the saved count again", async () => {
+    const fake = new FakeSdk();
+    const w = show(SettingsPage, await radarOf(fake));
+    const field = w.find<HTMLInputElement>("#hr-setting-attempts");
+    field.element.value = "";
+    await field.trigger("blur");
+    await settle();
+    expect(fake.argsOf("setOptions")).toEqual([]);
+    expect(w.find<HTMLInputElement>("#hr-setting-attempts").element.value).toBe(
+      "5",
+    );
   });
 });
 

@@ -14,9 +14,10 @@ import Checkbox from "primevue/checkbox";
 import InputNumber from "primevue/inputnumber";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
+import { ref } from "vue";
 
-import { SETTINGS_LOAD_FAILED } from "@/state/page-texts";
 import type { Radar } from "@/state/radar-state";
+import { SETTINGS_LOAD_FAILED } from "@/texts";
 
 const { radar } = defineProps<{ radar: Radar }>();
 const s = radar.state;
@@ -50,9 +51,16 @@ const saveUrl = (e: Event): void => {
   if (v !== s.options.serverUrl) save({ serverUrl: v });
 };
 
+// A new key draws the attempts field again from the saved count.
+const attemptsKey = ref(0);
+
 const saveAttempts = (v: unknown): void => {
-  // An emptied field keeps the saved count.
-  if (typeof v === "number" && v !== s.options.attempts) save({ attempts: v });
+  if (typeof v !== "number") {
+    // An emptied field keeps the saved count, and shows it again.
+    attemptsKey.value++;
+    return;
+  }
+  if (v !== s.options.attempts) save({ attempts: v });
 };
 </script>
 
@@ -107,6 +115,7 @@ const saveAttempts = (v: unknown): void => {
             SETTING_LABELS[k].label
           }}</label>
           <InputNumber
+            :key="attemptsKey"
             :input-id="idOf(k)"
             :model-value="s.options.attempts"
             :min="MIN_ATTEMPTS"

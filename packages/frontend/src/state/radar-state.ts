@@ -45,6 +45,8 @@ interface RadarState {
   settingsLoadFailed: boolean;
   /** The current project's snapshot has arrived. */
   loaded: boolean;
+  /** "Got it" was pressed on the first-run notice; true until the backend said otherwise. */
+  noticeSeen: boolean;
   view: PageView;
 }
 
@@ -58,6 +60,10 @@ export interface Radar {
   setPrivate(on: boolean): Promise<void>;
   /** Saves the given settings; the page then shows them as the backend kept them. */
   setOptions(o: Partial<Options>): Promise<void>;
+  /** Asks the radar server again, as the server line's Try again; a refusal is told in a toast. */
+  checkServer(): Promise<void>;
+  /** "Got it" on the first-run notice: hidden at once, and for good once the backend saved it. */
+  dismissNotice(): Promise<void>;
   /** Shows the settings on the plugin page, from anywhere in Caido. */
   openSettings(): void;
   /** Stops listening to the backend and to Caido. */
@@ -89,6 +95,7 @@ export function useRadarState(
     pluginVersion: "",
     settingsLoadFailed: false,
     loaded: false,
+    noticeSeen: true,
     view: "results",
   });
   // Only the newest snapshot is shown; an older one that answers late is dropped.
@@ -97,14 +104,21 @@ export function useRadarState(
   const viewOf = (r: RowDto): RowView =>
     rowView(r.result, r.marks, now(), state.project.scopeId !== undefined);
 
-  /** Another project: its rows are not this one's, so nothing is shown until its snapshot arrives. */
+  /**
+   * Another project: its rows are not this one's, so nothing is shown until its snapshot arrives. The page expects
+   * that project from now on, so late deltas of the old one are dropped.
+   */
   const switchTo = (projectId: string | undefined): void => {
     if (projectId === state.project.projectId) return;
     state.rows.clear();
     state.domains.clear();
+    state.project = { ...NO_PROJECT, projectId };
+    state.private = false;
     state.loaded = false;
   };
 
+  // Answers and events come in the order the backend sent them (spike section 6), so a snapshot is never older than an
+  // event that arrived before it.
   const apply = (s: Snapshot): void => {
     state.project = s.project;
     state.private = s.project.private;
@@ -118,6 +132,7 @@ export function useRadarState(
     state.pending = s.pending;
     state.pluginVersion = s.pluginVersion;
     state.settingsLoadFailed = s.settingsLoadFailed;
+    state.noticeSeen = s.noticeSeen;
     state.loaded = true;
   };
 
@@ -196,6 +211,33 @@ export function useRadarState(
       } catch (e) {
         sdk.window.showToast(
           `The settings could not be saved: ${messageOf(e)}`,
+          { variant: "error" },
+        );
+        // The backend may use the new value even if its save failed: the page shows what it uses.
+        try {
+          state.options = await sdk.backend.getOptions();
+        } catch {
+          // The toast above already told the save failed; the next snapshot brings the settings.
+        }
+      }
+    },
+    async checkServer(): Promise<void> {
+      try {
+        await sdk.backend.checkServer();
+      } catch (e) {
+        sdk.window.showToast(
+          `Hirdman Radar could not ask the server again: ${messageOf(e)}`,
+          { variant: "error" },
+        );
+      }
+    },
+    async dismissNotice(): Promise<void> {
+      state.noticeSeen = true;
+      try {
+        await sdk.backend.dismissNotice();
+      } catch (e) {
+        sdk.window.showToast(
+          `The notice could not be dismissed for good: ${messageOf(e)}`,
           { variant: "error" },
         );
       }

@@ -37,7 +37,7 @@ import { projectIds } from "../caido/graphql";
 import type { BackendSDK } from "../types";
 
 import { registerApi } from "./api";
-import { RadarPlugin } from "./plugin";
+import { NOTICE_SEEN, RadarPlugin } from "./plugin";
 import type { ProjectData } from "./project-data";
 import { copyText, exportText, importInto, rowsOf } from "./results-api";
 
@@ -391,6 +391,23 @@ export class RadarService implements RadarApi {
       jobs: this.p.queue.jobs().filter((j) => j.projectId === pd?.id).length,
       orphanProjects,
     });
+  }
+
+  /**
+   * Port of the Try again button (Java ServerStatus.check): /meta once more, for the open project only. The status
+   * shows a Private project's line without asking, and its meta() sends nothing for a Private project or without one.
+   */
+  async checkServer(): Promise<void> {
+    await this.p.synced();
+    if (this.p.currentLoaded() === undefined) return;
+    await this.p.status.check();
+  }
+
+  /** Port of the notice's Got it (Java RadarTab.notice): kept for every project; a failed save rejects. */
+  async dismissNotice(): Promise<void> {
+    await this.p.synced();
+    this.p.noticeSeen = true;
+    await this.p.repo.setSetting(NOTICE_SEEN, true);
   }
 
   async loginExchange(host: string): Promise<LoginExchange | undefined> {

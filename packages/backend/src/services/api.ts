@@ -30,6 +30,8 @@ const METHODS: Readonly<Record<keyof RadarApi, true>> = {
   diagnostics: true,
   loginExchange: true,
   hostFacts: true,
+  checkServer: true,
+  dismissNotice: true,
 };
 
 type Method = (...args: unknown[]) => unknown;

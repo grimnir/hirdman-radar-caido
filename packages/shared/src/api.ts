@@ -49,6 +49,10 @@ export type RadarApi = {
   importJson(text: string): Promise<ImportResult>;
   copyText(kind: CopyKind, hosts: string[]): Promise<string>;
   diagnostics(): Promise<string>;
+  /** Asks the server for /meta again, as the server line's Try again; nothing is sent in a Private project or without one. */
+  checkServer(): Promise<void>;
+  /** "Got it" on the first-run notice: it is not shown again, in any project. */
+  dismissNotice(): Promise<void>;
   loginExchange(host: string): Promise<LoginExchange | undefined>;
   hostFacts(host: string): Promise<HostFactsDto | undefined>;
 };
