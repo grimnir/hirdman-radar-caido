@@ -4,6 +4,7 @@ import Button from "primevue/button";
 import { ref, watch } from "vue";
 
 import DetailsPane from "@/components/DetailsPane.vue";
+import ExportMenu from "@/components/ExportMenu.vue";
 import FooterLine from "@/components/FooterLine.vue";
 import JobsStrip from "@/components/JobsStrip.vue";
 import NoticePanel from "@/components/NoticePanel.vue";
@@ -60,7 +61,10 @@ watch(
     </div>
     <div v-else data-results class="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <NoticePanel v-if="!s.noticeSeen" :radar="radar" />
-      <Toolbar :radar="radar" />
+      <div class="flex items-start gap-2">
+        <Toolbar :radar="radar" class="min-w-0 flex-1" />
+        <ExportMenu :radar="radar" />
+      </div>
       <JobsStrip :radar="radar" />
       <p v-if="!s.loaded">{{ LOADING }}</p>
       <template v-else>

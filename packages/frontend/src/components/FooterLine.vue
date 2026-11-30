@@ -2,10 +2,12 @@
 import { serverHost } from "core";
 import Button from "primevue/button";
 import Checkbox from "primevue/checkbox";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
+import { copyDiagnostics } from "@/state/export";
 import type { Radar } from "@/state/radar-state";
 import {
+  EXPORT_DIAGNOSTICS,
   OPEN_SETTINGS,
   PRIVATE_LABEL,
   privateTip,
@@ -22,6 +24,13 @@ const SITE = "https://hirdman.pro";
 /** The site with source tags, so visits from Caido can be told apart. */
 const SITE_LINK =
   "https://hirdman.pro/?utm_source=caido&utm_medium=plugin&utm_content=footer";
+
+/** Where the version's right-click menu is open, if it is: its one item copies the diagnostics. */
+const versionMenu = ref<{ x: number; y: number }>();
+function copy(): void {
+  versionMenu.value = undefined;
+  void copyDiagnostics(radar);
+}
 
 const tip = computed(() => privateTip(serverHost(s.options)));
 const notes = computed(() => projectNotes(s.project));
@@ -96,7 +105,13 @@ const isPrivate = computed({
       >
         {{ OPEN_SETTINGS }}
       </button>
-      <span data-version class="shrink-0" :title="VERSION_TIP"
+      <span
+        data-version
+        class="shrink-0"
+        :title="VERSION_TIP"
+        @contextmenu.prevent="
+          versionMenu = { x: $event.clientX, y: $event.clientY }
+        "
         >Hirdman Radar {{ s.pluginVersion }}</span
       >
       <a
@@ -107,6 +122,29 @@ const isPrivate = computed({
         rel="noopener noreferrer"
         >hirdman.pro</a
       >
+    </div>
+    <div
+      v-if="versionMenu !== undefined"
+      class="fixed inset-0 z-30"
+      @click="versionMenu = undefined"
+      @contextmenu.prevent="versionMenu = undefined"
+      @keydown.esc="versionMenu = undefined"
+    >
+      <div
+        role="menu"
+        class="fixed z-40 flex flex-col rounded border border-surface-600 bg-surface-800 py-1 text-sm shadow-lg"
+        :style="{ left: `${versionMenu.x}px`, top: `${versionMenu.y}px` }"
+      >
+        <button
+          data-copy-diagnostics
+          type="button"
+          role="menuitem"
+          class="px-3 py-1 text-left hover:bg-surface-700"
+          @click.stop="copy"
+        >
+          {{ EXPORT_DIAGNOSTICS }}
+        </button>
+      </div>
     </div>
   </div>
 </template>

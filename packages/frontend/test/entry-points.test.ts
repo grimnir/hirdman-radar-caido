@@ -458,10 +458,9 @@ describe("a Private project, RadarMenuTest and RadarHotKeysTest", () => {
     expect(s.fake.goTo).toEqual([PAGE_PATH]);
   });
 
-  it("the import command goes to the plugin page and sends nothing", async () => {
+  it("the import command is registered; Import JSON opens the file chooser (export.test.ts)", async () => {
     const s = await setup();
-    await run(s, COMMAND_IDS.importJson, BASE);
-    expect(s.fake.goTo).toEqual([PAGE_PATH]);
+    expect(s.fake.commands.get(COMMAND_IDS.importJson)?.name).toBe(CMD_IMPORT);
     expect(sent(s.fake)).toBe(0);
   });
 });

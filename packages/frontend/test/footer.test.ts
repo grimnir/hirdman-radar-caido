@@ -238,8 +238,9 @@ describe("FooterLine, RadarTabTest", () => {
     const { w } = await footer(new FakeSdk());
     const version = w.find("[data-version]");
     expect(version.text()).toBe("Hirdman Radar 0.3.0");
-    // Burp adds "Right-click to copy diagnostics for a problem report.", which comes back with Task 27's right-click.
-    expect(version.attributes("title")).toBe("Plugin version.");
+    expect(version.attributes("title")).toBe(
+      "Plugin version. Right-click to copy diagnostics for a problem report.",
+    );
     const link = w.find("a");
     expect(link.text()).toBe("hirdman.pro");
     expect(link.element.parentElement).toBe(version.element.parentElement);

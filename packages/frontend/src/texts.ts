@@ -7,7 +7,6 @@ import type { ProjectDto } from "shared";
  * project file). These differ from Burp on purpose because the replaced text would be false in Caido:
  * - the savingFails tip: Caido has no project file whose save could fail, so it names the save of the results.
  * - SETTINGS_TIP: Caido has no settings window; the link opens the settings on the plugin page.
- * - VERSION_TIP: Burp's "Right-click to copy diagnostics for a problem report." comes back with that right-click.
  *
  * not ported: Burp's "TLS verification is off" warning beside the server line (ServerStatus.java:41, 90-94). In Caido the
  * default send path has no certificate check, which is the owner's chosen default (design decision 4), so a permanent
@@ -25,8 +24,9 @@ export const OPEN_SETTINGS = "Open settings";
 /** The tip of every "Open settings" link. */
 export const SETTINGS_TIP = "Opens Hirdman Radar > Settings.";
 
-/** The tip of the version label in the footer. */
-export const VERSION_TIP = "Plugin version.";
+/** The tip of the version label in the footer: Burp's full text, with the right-click that copies the diagnostics. */
+export const VERSION_TIP =
+  "Plugin version. Right-click to copy diagnostics for a problem report.";
 
 /** The first-run notice: what leaves Caido, shown until "Got it". */
 export const NOTICE: readonly string[] = [
@@ -469,3 +469,66 @@ export const siteMapNote = (risk: "HIGH" | "MEDIUM"): string =>
 /** A command ran before the opened project's results arrived: whether it is Private is not known yet. */
 export const NOT_LOADED =
   "Hirdman Radar has not loaded this project yet. Try again in a moment.";
+
+/*
+ * Export and import. Burp's Export menu, with the differences Caido makes: a file is saved by the browser (or in
+ * Caido's Files) with no dialog, so the items have no "..."; "Copy summary" is the Markdown summary saved as a file; the
+ * three target lists are three saves, as the browser has no folder to write to.
+ */
+export const EXPORT_LABEL = "Export";
+export const EXPORT_JSON = "JSON";
+export const EXPORT_CSV = "CSV";
+export const EXPORT_JSONL = "JSON Lines";
+export const EXPORT_TARGETS = "Targets";
+export const EXPORT_SUMMARY = "Markdown summary";
+export const EXPORT_DIAGNOSTICS = "Copy diagnostics";
+export const IMPORT_JSON = "Import JSON";
+export const EXPORT_TARGETS_TIP =
+  "Saves hosts.txt, urls.txt and login-pages.txt for your own tools. Nothing is sent to the hosts.";
+export const EXPORT_SUMMARY_TIP =
+  "The whole domain as Markdown for a report, whatever the filter; in All domains, every domain under one title.";
+
+/** The file is saved; `route` says where it went. */
+export const savedLine = (name: string, route: "download" | "files"): string =>
+  route === "files"
+    ? `Saved ${name} in Caido's Files.`
+    : `Saved ${name} with the browser's download.`;
+
+/** Burp's ExportActions.EXPORT_FAILED, with Caido's logs. */
+export const EXPORT_FAILED = `Could not save the export. ${LOGS}`;
+
+export const DIAGNOSTICS_COPIED = "Diagnostics copied.";
+
+/** Burp's ExportActions.IMPORT_ONLY. */
+const IMPORT_ONLY = " Only a JSON export of Hirdman Radar can be imported.";
+
+export const importRefused = (name: string, why: string): string =>
+  `Could not import ${name}: ${why}.${IMPORT_ONLY}`;
+export const importUnreadable = (name: string): string =>
+  `Could not read ${name}. ${LOGS}`;
+
+/** Port of ExportActions.importedText; `notes` are the first few of what a newer file had that this version skipped. */
+export function importedText(
+  name: string,
+  m: { added: number; updated: number; kept: number; full: number },
+  skipped: number,
+  notes: readonly string[],
+): string {
+  const parts: string[] = [];
+  if (m.added > 0) parts.push(plural(m.added, "new host"));
+  if (m.updated > 0) parts.push(`${m.updated} updated with a newer check`);
+  if (m.kept > 0) {
+    parts.push(`${m.kept} kept (the project's check is as new or newer)`);
+  }
+  if (m.full > 0) {
+    parts.push(
+      `${m.full} left out (the project holds as many hosts as it can)`,
+    );
+  }
+  const more = skipped - notes.length;
+  const list = notes.join("; ") + (more > 0 ? `; and ${more} more` : "");
+  return (
+    `Imported ${name}: ${parts.length === 0 ? "no hosts" : parts.join(", ")}. Nothing was sent to the radar server.` +
+    (skipped > 0 ? ` Skipped as unknown to this version: ${list}.` : "")
+  );
+}

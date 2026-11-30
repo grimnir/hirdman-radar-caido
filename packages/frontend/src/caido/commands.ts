@@ -3,6 +3,7 @@ import { baseDomain, menuModel } from "core";
 import { COMMAND_IDS } from "./menus";
 
 import { checkHosts, checkInScope } from "@/state/checks";
+import { pickAndImport } from "@/state/export";
 import { PAGE_PATH, type Radar } from "@/state/radar-state";
 import {
   CMD_CHECK,
@@ -159,8 +160,8 @@ export function registerCommands(radar: Radar): { stop(): void } {
     [COMMAND_IDS.find, CMD_FIND, find],
     [COMMAND_IDS.show, CMD_SHOW, show],
     [COMMAND_IDS.scope, SCOPE_LABEL, scope],
-    // The page holds the Import button; the command takes the user there.
-    [COMMAND_IDS.importJson, CMD_IMPORT, () => radar.open()],
+    // Opens the file chooser where the user is: the result is a toast, and nothing is sent.
+    [COMMAND_IDS.importJson, CMD_IMPORT, () => pickAndImport(radar)],
     [COMMAND_IDS.settings, CMD_SETTINGS, () => radar.openSettings()],
     [COMMAND_IDS.private, CMD_PRIVATE, togglePrivate],
   ];

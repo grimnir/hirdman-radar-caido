@@ -100,6 +100,8 @@ export class FakeSdk {
   };
   /** The files put into Caido's Files. */
   readonly files: File[] = [];
+  /** Set to make Files refuse a file. */
+  filesError: Error | undefined;
   /** What the plugin registered with Caido: commands by id, palette ids, shortcuts and menu items. */
   readonly commands = new Map<
     string,
@@ -342,6 +344,9 @@ export class FakeSdk {
       },
       files: {
         create: (file: File) => {
+          if (this.filesError !== undefined) {
+            return Promise.reject(this.filesError);
+          }
           this.files.push(file);
           return Promise.resolve({
             id: `f${this.files.length}`,
