@@ -28,6 +28,20 @@ export function noResponse(host: string, cause?: unknown): TransportError {
   );
 }
 
+/** Failures that came before any answer headers; kept apart from TransportFailure, which core sees. */
+const beforeHeaders = new WeakSet<TransportError>();
+
+/** Marks a failure as one where no answer headers came (refused, DNS, TLS): only such a fetch may be tried again. */
+export function noHeaders(e: TransportError): TransportError {
+  beforeHeaders.add(e);
+  return e;
+}
+
+/** Whether the failure came before any answer headers. Once headers came, the server saw the request: it stands. */
+export function gotNoHeaders(e: unknown): boolean {
+  return e instanceof TransportError && beforeHeaders.has(e);
+}
+
 /** Caido's send names its own cutoff "Timeout" in the error text (spike 1b, and the SDK's own words). */
 export function isCaidoTimeout(e: unknown): boolean {
   return /timeout/i.test(textOf(e));

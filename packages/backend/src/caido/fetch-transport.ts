@@ -17,6 +17,7 @@ import {
   hostOf,
   isEncoded,
   never,
+  noHeaders,
   noResponse,
   timedOut,
   timedOutBy,
@@ -51,7 +52,15 @@ async function exchange(
   if (req.body !== undefined) {
     init.body = new Blob([req.body]);
   }
-  const r = await fetch(req.url, init);
+  let r;
+  try {
+    r = await fetch(req.url, init);
+  } catch (e) {
+    // An abort is the timer's (or no answer in time): the caller turns it into a timeout.
+    if (isAbort(e)) throw e;
+    throw noHeaders(noResponse(host, e));
+  }
+  // From here the answer headers came: whatever fails now is final.
   if (r.redirected) {
     // The runtime followed a redirect it was told not to follow: the answer is not the server's.
     controller.abort();

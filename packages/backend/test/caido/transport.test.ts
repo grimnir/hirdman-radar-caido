@@ -766,40 +766,44 @@ describe("fetch transport", () => {
   });
 });
 
+/** The router over a guarded send (scripted Caido) and a guarded fetch (the caido:http stand-in). */
+function routed(
+  direct = false,
+  serverUrl = SERVER,
+): {
+  router: Transport;
+  requests: FakeRequests;
+  clock: TestClock;
+  sendGuard: Guarded;
+  fetchGuard: Guarded;
+  setDirect(v: boolean): void;
+} {
+  const requests = new FakeRequests();
+  const clock = new TestClock(START);
+  const sendGuard = guard(sendTransport({ requests }, clock), serverUrl);
+  const fetchGuard = guard(fetchTransport(clock), serverUrl);
+  let d = direct;
+  const router = radarRouter({
+    send: sendGuard.transport,
+    fetch: fetchGuard.transport,
+    direct: () => d,
+  });
+  return {
+    router,
+    requests,
+    clock,
+    sendGuard,
+    fetchGuard,
+    setDirect(v) {
+      d = v;
+    },
+  };
+}
+
+const subdomains = (): SendRequest =>
+  req({ url: SUBDOMAINS, timeoutMs: 75_000 });
+
 describe("routing", () => {
-  function routed(direct = false): {
-    router: Transport;
-    requests: FakeRequests;
-    clock: TestClock;
-    sendGuard: Guarded;
-    fetchGuard: Guarded;
-    setDirect(v: boolean): void;
-  } {
-    const requests = new FakeRequests();
-    const clock = new TestClock(START);
-    const sendGuard = guard(sendTransport({ requests }, clock));
-    const fetchGuard = guard(fetchTransport(clock));
-    let d = direct;
-    const router = radarRouter({
-      send: sendGuard.transport,
-      fetch: fetchGuard.transport,
-      direct: () => d,
-    });
-    return {
-      router,
-      requests,
-      clock,
-      sendGuard,
-      fetchGuard,
-      setDirect(v) {
-        d = v;
-      },
-    };
-  }
-
-  const subdomains = (): SendRequest =>
-    req({ url: SUBDOMAINS, timeoutMs: 75_000 });
-
   it("subdomains go through fetch and fall back to send only when fetch got no answer", async () => {
     // Fetch refused: one send.
     let r = routed();
@@ -833,12 +837,12 @@ describe("routing", () => {
     expect((await r.router.send(subdomains())).status).toBe(503);
     expect(r.requests.calls).toEqual([]);
 
-    // A body cut short is no answer either: one send.
+    // Answer headers came, then the body was cut short: final, no send.
     r = routed();
     scriptFetch(answer("", { headers: { "Content-Length": "2" } }));
     r.requests.answer({ body: "{}" });
-    expect((await r.router.send(subdomains())).body).toBe("{}");
-    expect(r.requests.calls).toHaveLength(1);
+    await failsWith(r.router.send(subdomains()), "network");
+    expect(r.requests.calls).toEqual([]);
 
     // Too large, unreadable or redirected elsewhere: no send.
     for (const step of [
@@ -862,6 +866,33 @@ describe("routing", () => {
     seen = scriptFetch(answer('{"subdomains":[]}'));
     expect((await r.router.send(subdomains())).status).toBe(200);
     expect(r.requests.calls).toEqual([]);
+  });
+
+  it("a fetch failure after the answer headers never falls back to send", async () => {
+    const cutShort = (): Promise<Response> =>
+      Promise.resolve(
+        new Response("{", { headers: { "Content-Length": "9" } }),
+      );
+    const bodyFails = (): Promise<Response> => {
+      const r = new Response("{}");
+      Object.defineProperty(r, "arrayBuffer", {
+        value: () => Promise.reject(new TypeError("terminated")),
+      });
+      return Promise.resolve(r);
+    };
+    const notUtf8 = answer(Uint8Array.of(0x7b, 0xff, 0x7d));
+    for (const [step, failure] of [
+      [cutShort, "network"],
+      [bodyFails, "network"],
+      [notUtf8, "unreadable"],
+    ] as const) {
+      const r = routed();
+      const seen = scriptFetch(step);
+      r.requests.answer({ body: "{}" });
+      await failsWith(r.router.send(subdomains()), failure);
+      expect(seen).toHaveLength(1);
+      expect(r.requests.calls).toEqual([]);
+    }
   });
 
   it("other paths never use fetch unless the setting is on", async () => {
@@ -982,6 +1013,35 @@ describe("fetch transport on a real socket", () => {
     });
     const t = fetchTransport(new TestClock(START));
     await failsWith(t.send(req({ url: `${base}/api/v1/meta` })), "network");
+  });
+
+  it("subdomains whose fetch lost the connection mid body are not sent again", async () => {
+    const { base, hits } = await serve((_rq, rs) => {
+      rs.writeHead(200, { "Content-Length": "100" });
+      rs.write('{"subdomains":[');
+      setTimeout(() => rs.socket?.destroy(), 20);
+    });
+    const r = routed(false, base);
+    r.requests.answer({ body: "{}" });
+    await failsWith(
+      r.router.send(
+        req({ url: `${base}/api/v1/subdomains?domain=example.com` }),
+      ),
+      "network",
+    );
+    expect(hits).toHaveLength(1);
+    expect(r.requests.calls).toEqual([]);
+  });
+
+  it("subdomains whose fetch was refused are sent once through send", async () => {
+    const base = `http://127.0.0.1:${await freePort()}`;
+    const r = routed(false, base);
+    r.requests.answer({ body: '{"subdomains":[]}' });
+    const answered = await r.router.send(
+      req({ url: `${base}/api/v1/subdomains?domain=example.com` }),
+    );
+    expect(answered.body).toBe('{"subdomains":[]}');
+    expect(r.requests.calls).toHaveLength(1);
   });
 
   it("a redirect is not followed", async () => {
