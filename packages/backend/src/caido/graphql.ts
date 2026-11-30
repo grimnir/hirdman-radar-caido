@@ -1,4 +1,7 @@
 import type { GraphQLResponse, GraphQLSDK } from "caido:utils";
+import { normalize } from "core";
+
+import type { Log } from "../storage/db";
 
 // The shapes below were read from Caido 0.60.0's GraphQL schema (introspection of a local caido-cli): createRequest is
 // the mutation of spike 5; findings has a reporter filter that matches one reporter only, so the counts of other
@@ -12,6 +15,9 @@ const PROJECTS = "query { projects { id } }";
 
 /** 500 findings a page: past 100 000 findings of a project the counts stop reading. */
 const MAX_PAGES = 200;
+const TOO_MANY_FINDINGS = `Hirdman Radar: the project holds more findings than the plugin reads (${String(MAX_PAGES * 500)}), the rest were left out of the counts`;
+const ODD_FINDINGS = (n: number): string =>
+  `Hirdman Radar: ${String(n)} findings from Caido could not be read and were left out of the counts`;
 
 const BASE64 =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -62,6 +68,10 @@ export async function createRootRecord(
   gql: GraphQLSDK,
   host: string,
 ): Promise<string> {
+  // Only a normalized host name goes into the record's Host line.
+  if (normalize(host) !== host) {
+    throw new Error("a GET / record is made only for a normalized host name");
+  }
   const input = {
     host,
     port: 443,
@@ -106,10 +116,18 @@ function nodeOf(v: unknown): FindingNode | undefined {
   return { id, host, reporter, hidden };
 }
 
-/** Every finding of the current project, by any reporter; a node that does not read is left out. */
-export async function findingNodes(gql: GraphQLSDK): Promise<FindingNode[]> {
+/**
+ * Every finding of the current project, by any reporter. Nodes that do not read are left out and logged in one line;
+ * a list longer than the plugin reads is cut and logged.
+ */
+export async function findingNodes(
+  gql: GraphQLSDK,
+  log: Log,
+): Promise<FindingNode[]> {
   const out: FindingNode[] = [];
   let after: string | undefined;
+  let odd = 0;
+  let more = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const data = dataOf(
       await gql.execute(FINDINGS_PAGE, { after }),
@@ -123,12 +141,16 @@ export async function findingNodes(gql: GraphQLSDK): Promise<FindingNode[]> {
     }
     for (const n of nodes) {
       const node = nodeOf(n);
-      if (node !== undefined) out.push(node);
+      if (node === undefined) odd++;
+      else out.push(node);
     }
     const next = info["endCursor"];
-    if (info["hasNextPage"] !== true || typeof next !== "string") break;
+    more = info["hasNextPage"] === true && typeof next === "string";
+    if (typeof next !== "string" || !more) break;
     after = next;
   }
+  if (odd > 0) log(ODD_FINDINGS(odd));
+  if (more) log(TOO_MANY_FINDINGS);
   return out;
 }
 

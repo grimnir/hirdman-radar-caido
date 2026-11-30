@@ -28,6 +28,8 @@ export interface PlannedFinding {
   readonly description: string;
   readonly severity: Risk;
   readonly loginPage: boolean;
+  /** The login page finding only: the path the page was noted at, which the caller finds the stored request by. */
+  readonly loginPath?: string | undefined;
 }
 
 /** Finding kinds of the server contract, with the plugin's own name and severity; other kinds get no finding. */
@@ -146,6 +148,7 @@ function loginFinding(
     }),
     severity: "LOW",
     loginPage: true,
+    loginPath: login.path,
   };
 }
 

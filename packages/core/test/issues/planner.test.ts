@@ -114,6 +114,7 @@ it("aLoginPageOnAHostWithLeaksGetsItsOwnIssue", () => {
     ].join("\n\n"),
     severity: "LOW",
     loginPage: true,
+    loginPath: "/remote/<b>login",
   });
   expect(planFindings(r, true, opts("MEDIUM"))).toHaveLength(1);
   // translated: the caller skips what it reported by key; the key is per host and kind

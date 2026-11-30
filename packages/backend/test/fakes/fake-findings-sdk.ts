@@ -51,10 +51,32 @@ function findingOf(f: StoredFinding): Finding {
   };
 }
 
-/** The host a filter like req.host.eq:"a.example.com" asks for. */
-function filteredHost(filter: string | undefined): string | undefined {
-  const m = /^req\.host\.eq:"((?:[^"\\]|\\.)*)"$/.exec(filter ?? "");
-  return m?.[1]?.replace(/\\(.)/g, "$1");
+const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
+const FILTER = new RegExp(
+  String.raw`^req\.host\.eq:${QUOTED}(?: and req\.path\.like:${QUOTED})?$`,
+);
+
+function unquote(s: string | undefined): string | undefined {
+  return s?.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * What a filter the plugin writes asks for: req.host.eq:"<host>", optionally followed by and req.path.like:"<prefix>%",
+ * which matches a path starting with the prefix, case ignored, as Caido's like does.
+ */
+function matcher(filter: string): (r: StoredRequest) => boolean {
+  const m = FILTER.exec(filter);
+  if (m === null)
+    throw new Error(`the fake does not read the filter ${filter}`);
+  const host = unquote(m[1]);
+  const like = unquote(m[2]);
+  if (like !== undefined && !like.endsWith("%")) {
+    throw new Error(`the fake reads only prefix likes: ${like}`);
+  }
+  const prefix = like?.slice(0, -1).toLowerCase();
+  return (r) =>
+    r.host === host &&
+    (prefix === undefined || r.path.toLowerCase().startsWith(prefix));
 }
 
 /**
@@ -77,6 +99,12 @@ export class FakeFindingsSdk {
   failGet: Fail | undefined;
   failRequestGet: Fail | undefined;
   failQuery: Fail | undefined;
+  /** Finding nodes the GraphQL list gives on its first page that are not findings at all. */
+  oddNodes = 0;
+  /** Runs inside requests.query's execute, before it answers. */
+  duringQuery: (filter: string) => void = () => undefined;
+  /** Runs inside findings.get, before it answers. */
+  duringGet: (dedupeKey: string) => void = () => undefined;
   /** Runs inside findings.create, before the finding is stored. */
   duringCreate: (spec: FindingSpec) => Promise<void> | void = () => undefined;
   private nextRequest = 1;
@@ -144,6 +172,7 @@ export class FakeFindingsSdk {
         }
         const key = input;
         this.calls.push(`findings.get ${key}`);
+        this.duringGet(key);
         const e = this.failGet?.(key);
         if (e !== undefined) return Promise.reject(e);
         const f = this.finding(key);
@@ -198,13 +227,14 @@ export class FakeFindingsSdk {
             this.calls.push(
               `requests.query ${filter ?? ""} ${order} first ${String(first)}`,
             );
+            this.duringQuery(filter ?? "");
             const e = this.failQuery?.(filter ?? "");
             if (e !== undefined) return Promise.reject(e);
-            const host = filteredHost(filter);
+            const matches = matcher(filter ?? "");
             const items = this.requests
               .filter(
                 (r) =>
-                  r.host === host &&
+                  matches(r) &&
                   (this.queryShowsPluginRecords || r.source !== "PLUGIN"),
               )
               .reverse()
@@ -260,6 +290,10 @@ export class FakeFindingsSdk {
               hidden: f.hidden,
             }));
           const end = start + nodes.length;
+          const odd =
+            start === 0
+              ? Array.from({ length: this.oddNodes }, (_, i) => ({ id: i }))
+              : [];
           return Promise.resolve({
             data: {
               findings: {
@@ -267,7 +301,7 @@ export class FakeFindingsSdk {
                   hasNextPage: end < this.findings.length,
                   endCursor: String(end),
                 },
-                nodes,
+                nodes: [...nodes, ...odd],
               },
             } as T,
           });

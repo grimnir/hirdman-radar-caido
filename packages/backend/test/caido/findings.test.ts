@@ -31,22 +31,7 @@ import { P1, P2, reopen, setup, type Setup } from "../storage/samples";
 // Ports the cases of Java BurpIssuesTest and BurpFindingsTest that are about which findings are made and counted. Burp
 // walked its site map for the issues it had; Caido gives a finding by its dedupe key, forgets the key once the finding
 // is deleted, and writes only into the current project, so the plugin keeps what it made in created_findings.
-//
-// Java ScopeIssuesTest:
-// not ported: aScopeChangeOffersOnlyRowsThatCameIntoScope (Caido's backend has no scope-change event; a scope change reaches the plugin through the frontend wiring, which plans findings itself)
-// not ported: onlyCheckedRowsAreAskedAboutScope (as above: no scope-change handler in the backend)
-// not ported: aRowCheckedAfterTheSeedCountsAsOutUntilSeenInScope (as above)
-// not ported: withOutOfScopeHostsIncludedThereIsNoPassAtAll (as above)
-// not ported: nothingWhenIssuesAreNotCreatedAutomatically (as above)
-// not ported: aHostThatComesIntoScopeAfterOutOfScopeHostsAreExcludedGetsItsIssue (as above)
-// not ported: aHostThatComesIntoScopeAfterAutomaticIssuesAreTurnedOnGetsItsIssue (as above)
-// not ported: theSeedRunsOnTheExecutor (Burp executor plumbing)
-// not ported: withoutASeedTheFirstPassOnlyNotesTheScope (as above: no scope-change handler)
-// not ported: aBurstOfChangesWaitsASecondAndMakesOnePass (Burp's one-second gathering of scope events)
-// not ported: changesWhileAPassWaitsMakeOnePass (as above)
-// not ported: aFailedPassIsLoggedAndTheNextChangeRunsAgain (as above)
-// not ported: aScopeErrorCountsAsOutOfScope (Burp's scope question; the planner's caller decides scope)
-// not ported: aRefusedPassDoesNotBlockLaterOnes (Burp executor plumbing)
+// Java ScopeIssuesTest is ported in test/services/scope-findings.test.ts.
 
 const P = "Hirdman Radar: ";
 const STEALER = "Host found in infostealer logs";
@@ -276,8 +261,32 @@ describe("CaidoFindings", () => {
     expect(
       w.caido.finding(key("mail.example.com", "work_accounts"))?.requestId,
     ).toBe(mail?.requestId);
-    // Nothing is ever sent: the record is made, not requested.
-    expect(count(w.caido.calls, "requests.send")).toBe(0);
+  });
+
+  it("a later call that plans only a new kind reuses the earlier GET / record", async () => {
+    const w = await world();
+    await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), AUTO);
+    const root = w.caido.finding(key(VPN, "stealer_logs"))?.requestId;
+    expect(
+      await w.findings.create(P1, plan(row(VPN, "CHECKED", WORK)), AUTO),
+    ).toEqual({ created: 1, pending: 0 });
+    expect(w.caido.created).toHaveLength(1);
+    expect(w.caido.finding(key(VPN, "work_accounts"))?.requestId).toBe(root);
+  });
+
+  it("refuses a GET / record for a host that is not a normalized name", async () => {
+    const w = await world();
+    const [stealer] = plan(row(VPN, "CHECKED", STEALER));
+    if (stealer === undefined) throw new Error("no plan");
+    const odd = { ...stealer, host: "VPN.example.com" };
+    expect(await w.findings.create(P1, [odd], AUTO)).toEqual({
+      created: 0,
+      pending: 0,
+    });
+    expect(w.caido.created).toEqual([]);
+    expect(w.s.logs).toEqual([
+      "Hirdman Radar: findings for VPN.example.com could not be created",
+    ]);
   });
 
   it("reuses the GET / record when Caido's query lists it", async () => {
@@ -308,6 +317,8 @@ describe("CaidoFindings", () => {
   it("login-page finding anchors to the login request", async () => {
     const w = await world();
     const login = w.caido.traffic(VPN, "/login");
+    // A newer request under the login path: the id the traffic noted still wins.
+    w.caido.traffic(VPN, "/login/again");
     const later = w.caido.traffic(VPN, "/after");
     const r = withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE);
     const planned = plan(r);
@@ -320,7 +331,7 @@ describe("CaidoFindings", () => {
     expect(w.caido.finding(key(VPN, "stealer_logs"))?.requestId).toBe(later);
     // Pending, the login request is kept for when the project is open again.
     const mailLogin = w.caido.traffic("mail.example.com", "/login");
-    w.caido.traffic("mail.example.com", "/after");
+    w.caido.traffic("mail.example.com", "/login/again");
     w.caido.current = P2;
     await w.findings.create(
       P1,
@@ -339,6 +350,59 @@ describe("CaidoFindings", () => {
     expect(
       w.caido.finding(key("mail.example.com", "login_page"))?.requestId,
     ).toBe(mailLogin);
+  });
+
+  it("a login finding finds the stored login page when the traffic gave no id", async () => {
+    const w = await world();
+    w.caido.traffic(VPN, "/Login/old");
+    w.caido.traffic(VPN, "/login/style.css");
+    const login = w.caido.traffic(VPN, "/LOGIN");
+    const later = w.caido.traffic(VPN, "/after");
+    const planned = plan(withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE));
+    await w.findings.create(P1, planned, AUTO);
+    // The newest request under the login path, case ignored, as Burp's lookup.
+    expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(login);
+    expect(w.caido.finding(key(VPN, "stealer_logs"))?.requestId).toBe(later);
+    expect(w.caido.calls).toContain(
+      `requests.query req.host.eq:"${VPN}" and req.path.like:"/login%" req.created_at desc first 1`,
+    );
+    expect(w.s.logs).toEqual([]);
+    // A pending login finding finds it too, after a reload.
+    const mailLogin = w.caido.traffic("mail.example.com", "/login");
+    w.caido.current = P2;
+    await w.findings.create(
+      P1,
+      planLoginFinding(
+        withLogin(row("mail.example.com", "CHECKED", STEALER), LOGIN_PAGE),
+        true,
+        OPTIONS,
+      ),
+      AUTO,
+    );
+    w.caido.traffic("mail.example.com", "/after");
+    w.caido.current = P1;
+    expect(await over(w.s, w.caido, reopen(w.s)).drainPending(P1)).toBe(1);
+    expect(
+      w.caido.finding(key("mail.example.com", "login_page"))?.requestId,
+    ).toBe(mailLogin);
+  });
+
+  it("a login page that is not stored is logged once and the finding shows another request", async () => {
+    const w = await world();
+    const later = w.caido.traffic(VPN, "/after");
+    const planned = planLoginFinding(
+      withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
+      true,
+      OPTIONS,
+    );
+    await w.findings.create(P1, planned, AUTO);
+    expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(later);
+    w.caido.deleteFinding(key(VPN, "login_page"));
+    await w.findings.create(P1, planned, FORCE);
+    expect(w.caido.titles()).toEqual([P + LOGIN]);
+    expect(w.s.logs).toEqual([
+      `Hirdman Radar: the login page of ${VPN} is not stored in Caido, so its finding shows another request to the host`,
+    ]);
   });
 
   it("a finding the user deleted is not recreated automatically but is recreated by force", async () => {
@@ -416,6 +480,63 @@ describe("CaidoFindings", () => {
     expect(specs[0]?.description).toContain("&lt;img");
   });
 
+  it("a project switch while Caido is asked for the finding records nothing as made or deleted", async () => {
+    const w = await world();
+    // Caido has the finding, but the project changes before the answer is written down.
+    w.caido.addFinding(VPN, "Hirdman Radar", false, key(VPN, "stealer_logs"));
+    w.caido.duringGet = () => {
+      w.caido.current = P2;
+    };
+    expect(
+      await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), AUTO),
+    ).toEqual({ created: 0, pending: 1 });
+    expect((await w.s.repo.findings.get(P1, VPN, "stealer_logs"))?.state).toBe(
+      "pending",
+    );
+    // A made finding Caido does not list is not marked deleted after a switch.
+    const v = await world();
+    await v.findings.create(P1, plan(row(VPN, "CHECKED", WORK)), AUTO);
+    v.caido.deleteFinding(key(VPN, "work_accounts"));
+    v.caido.duringGet = () => {
+      v.caido.current = P2;
+    };
+    expect(
+      await v.findings.create(P1, plan(row(VPN, "CHECKED", WORK)), AUTO),
+    ).toEqual({ created: 0, pending: 0 });
+    expect((await v.s.repo.findings.get(P1, VPN, "work_accounts"))?.state).toBe(
+      "created",
+    );
+  });
+
+  it("a database error on one host is logged and the other hosts go on", async () => {
+    const w = await world();
+    let reads = 0;
+    w.s.db.failReadWhen = (sql) =>
+      sql.includes(
+        "FROM created_findings WHERE project_id = ? AND host = ? AND kind = ?",
+      ) && reads++ === 0
+        ? new Error("database busy")
+        : undefined;
+    expect(
+      await w.findings.create(
+        P1,
+        plan(
+          row(VPN, "CHECKED", STEALER),
+          row("mail.example.com", "CHECKED", STEALER),
+        ),
+        AUTO,
+      ),
+    ).toEqual({ created: 1, pending: 0 });
+    expect(w.caido.titles()).toEqual([P + STEALER]);
+    expect(
+      w.caido.finding(key("mail.example.com", "stealer_logs")),
+    ).toBeDefined();
+    expect(w.s.logs).toEqual([
+      `Hirdman Radar: findings for ${VPN} could not be created`,
+    ]);
+    expect((w.s.causes[0] as Error).message).toBe("database busy");
+  });
+
   it("a project switch between two findings sends the rest to pending", async () => {
     const w = await world();
     w.caido.duringCreate = () => {
@@ -436,9 +557,8 @@ describe("CaidoFindings", () => {
 
   it("a project switch while the request is looked up makes no GET / record and no finding", async () => {
     const w = await world();
-    w.caido.failQuery = () => {
+    w.caido.duringQuery = () => {
       w.caido.current = P2;
-      return undefined;
     };
     expect(
       await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), AUTO),
@@ -513,10 +633,6 @@ describe("CaidoFindings", () => {
     const vpnLogin = w.caido.traffic(VPN, "/login");
     const webLogin = w.caido.traffic("web.example.com", "/login");
     const webHome = w.caido.traffic("web.example.com", "/home");
-    const loginRequests = new Map([
-      [VPN, vpnLogin],
-      ["web.example.com", webLogin],
-    ]);
     const planned = [
       ...planLoginFinding(
         withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
@@ -533,13 +649,17 @@ describe("CaidoFindings", () => {
       ),
       ...plan(row("plain.example.com", "CHECKED", STEALER)),
     ];
-    await w.findings.create(P1, planned, { force: false, loginRequests });
+    // Caido stores the login pages of vpn and web: they are found without any id from the traffic.
+    await w.findings.create(P1, planned, AUTO);
     expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(vpnLogin);
-    // Nothing stored for mail's login page: the finding shows the host's GET / record, as any other.
+    // Nothing stored for mail: no request of the host at all, so its finding shows the host's GET / record.
     const mail = w.caido.finding(key("mail.example.com", "login_page"));
     expect(w.caido.requests.find((r) => r.id === mail?.requestId)?.source).toBe(
       "PLUGIN",
     );
+    expect(w.s.logs).toEqual([
+      "Hirdman Radar: the login page of mail.example.com is not stored in Caido, so its finding shows another request to the host",
+    ]);
     expect(
       w.caido.finding(key("web.example.com", "login_page"))?.requestId,
     ).toBe(webLogin);
@@ -565,31 +685,48 @@ describe("CaidoFindings", () => {
 
   it("noLookupWhenNoLoginIssueIsToBeCreated", async () => {
     const w = await world();
-    const login = w.caido.traffic(VPN, "/login");
-    const loginRequests = new Map([[VPN, login]]);
-    await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), {
-      force: false,
-      loginRequests,
-    });
-    expect(w.caido.calls).not.toContain(`requests.get ${login}`);
+    w.caido.traffic(VPN, "/login");
+    const lookups = (): number =>
+      w.caido.calls.filter((c) => c.includes("req.path.like")).length;
+    await w.findings.create(P1, plan(row(VPN, "CHECKED", STEALER)), AUTO);
+    expect(lookups()).toBe(0);
     // Already made: nothing to create, nothing to look up.
     const loginOnly = planLoginFinding(
       withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
       true,
       OPTIONS,
     );
-    await w.findings.create(P1, loginOnly, { force: false, loginRequests });
-    expect(count(w.caido.calls, `requests.get ${login}`)).toBe(1);
-    await w.findings.create(P1, loginOnly, { force: false, loginRequests });
-    expect(count(w.caido.calls, `requests.get ${login}`)).toBe(1);
+    await w.findings.create(P1, loginOnly, AUTO);
+    expect(lookups()).toBe(1);
+    await w.findings.create(P1, loginOnly, AUTO);
+    expect(lookups()).toBe(1);
   });
 
   it("aFailedLookupStillCreatesTheIssueAndLogsIt", async () => {
     const w = await world();
-    const login = w.caido.traffic(VPN, "/login");
-    w.caido.failRequestGet = (id) =>
-      id === login ? new Error("walk failed") : undefined;
+    w.caido.traffic(VPN, "/login");
+    w.caido.failQuery = (filter) =>
+      filter.includes("req.path.like") ? new Error("walk failed") : undefined;
     await w.findings.create(
+      P1,
+      planLoginFinding(
+        withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
+        true,
+        OPTIONS,
+      ),
+      AUTO,
+    );
+    expect(w.caido.titles()).toEqual([P + LOGIN]);
+    expect(w.s.logs).toEqual([
+      `Hirdman Radar: the login pages of ${VPN} could not be read from Caido, so the findings show another request to the host`,
+    ]);
+    expect((w.s.causes[0] as Error).message).toBe("walk failed");
+    // A stored request the traffic named that cannot be read is logged the same way.
+    const s2 = await world();
+    const login = s2.caido.traffic(VPN, "/login");
+    s2.caido.failRequestGet = (id) =>
+      id === login ? new Error("walk failed") : undefined;
+    await s2.findings.create(
       P1,
       planLoginFinding(
         withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
@@ -598,9 +735,9 @@ describe("CaidoFindings", () => {
       ),
       { force: false, loginRequests: new Map([[VPN, login]]) },
     );
-    expect(w.caido.titles()).toEqual([P + LOGIN]);
-    expect(w.s.logs).toEqual([
-      `Hirdman Radar: the login page of ${VPN} could not be read from Caido, so its finding shows another request to the host`,
+    expect(s2.caido.titles()).toEqual([P + LOGIN]);
+    expect(s2.s.logs).toEqual([
+      `Hirdman Radar: the login pages of ${VPN} could not be read from Caido, so the findings show another request to the host`,
     ]);
   });
 
@@ -752,6 +889,23 @@ describe("other reporters' findings", () => {
       "findings page start",
       "findings page 2",
       "findings page 4",
+    ]);
+  });
+
+  it("a list cut short or holding odd findings is logged, never counted short in silence", async () => {
+    const w = await world();
+    w.caido.pageSize = 1;
+    for (let i = 0; i < 201; i++) w.caido.addFinding("a.example.com", "Other");
+    w.caido.oddNodes = 2;
+    expect(
+      (await w.findings.otherReporterCounts(["a.example.com"])).get(
+        "a.example.com",
+      ),
+    ).toBe(MAX_OTHER_PER_HOST);
+    expect(count(w.caido.calls, "findings page")).toBe(200);
+    expect(w.s.logs).toEqual([
+      "Hirdman Radar: 2 findings from Caido could not be read and were left out of the counts",
+      "Hirdman Radar: the project holds more findings than the plugin reads (100000), the rest were left out of the counts",
     ]);
   });
 

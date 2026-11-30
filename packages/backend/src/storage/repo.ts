@@ -73,6 +73,8 @@ interface FindingStore {
   put(rec: FindingRecord): Promise<void>;
   /** The pending records of the project, in the order they were first saved. */
   pending(projectId: string): Promise<FindingRecord[]>;
+  /** Every request id the project's records of the host hold, in the order the records were first saved. */
+  requestIds(projectId: string, host: string): Promise<string[]>;
 }
 
 interface RepoOptions {
@@ -182,8 +184,18 @@ function stateJson(s: ProjectState): string {
 function plannedOf(json: string): PlannedFinding | undefined {
   const o = parse(json);
   if (!isRecord(o)) return undefined;
-  const { host, kind, dedupeKey, title, description, severity, loginPage } = o;
+  const {
+    host,
+    kind,
+    dedupeKey,
+    title,
+    description,
+    severity,
+    loginPage,
+    loginPath,
+  } = o;
   if (
+    (loginPath !== undefined && typeof loginPath !== "string") ||
     typeof host !== "string" ||
     typeof kind !== "string" ||
     typeof dedupeKey !== "string" ||
@@ -202,6 +214,7 @@ function plannedOf(json: string): PlannedFinding | undefined {
     description,
     severity: severity as PlannedFinding["severity"],
     loginPage,
+    ...(loginPath === undefined ? {} : { loginPath }),
   };
 }
 
@@ -214,6 +227,7 @@ function plannedJson(p: PlannedFinding): string {
     description: p.description,
     severity: p.severity,
     loginPage: p.loginPage,
+    loginPath: p.loginPath,
   });
 }
 
@@ -322,6 +336,7 @@ export class Repo {
       get: (projectId, host, kind) => this.finding(projectId, host, kind),
       put: (rec) => this.putFinding(rec),
       pending: (projectId) => this.pendingFindings(projectId),
+      requestIds: (projectId, host) => this.findingRequestIds(projectId, host),
     };
   }
 
@@ -781,6 +796,22 @@ export class Repo {
     return rows
       .map((r) => this.record(projectId, r))
       .filter((r): r is FindingRecord => r !== undefined);
+  }
+
+  private async findingRequestIds(
+    projectId: string,
+    host: string,
+  ): Promise<string[]> {
+    const rows = await this.all<{ request_id: unknown }>(
+      "SELECT request_id FROM created_findings WHERE project_id = ? AND host = ? AND request_id IS NOT NULL " +
+        "ORDER BY rowid",
+      projectId,
+      host,
+    );
+    return rows.flatMap((r) => {
+      const id = text(r.request_id);
+      return id === undefined ? [] : [id];
+    });
   }
 
   /**

@@ -8,7 +8,7 @@ import type {
 import type { PlannedFinding } from "core";
 
 import type { Log } from "../storage/db";
-import type { FindingRecord, Repo } from "../storage/repo";
+import type { Repo } from "../storage/repo";
 
 import { createRootRecord, findingNodes } from "./graphql";
 import type { CaidoProjects } from "./projects";
@@ -24,8 +24,12 @@ const hostFailed = (host: string): string =>
   `Hirdman Radar: findings for ${host} could not be created`;
 const findingFailed = (title: string, host: string): string =>
   `Hirdman Radar: finding "${title}" for ${host} could not be created`;
+// Burp's sentence; its clause "so the issues have no request and response" is not true in Caido, where a finding
+// always shows a request.
 const loginUnread = (host: string): string =>
-  `Hirdman Radar: the login page of ${host} could not be read from Caido, so its finding shows another request to the host`;
+  `Hirdman Radar: the login pages of ${host} could not be read from Caido, so the findings show another request to the host`;
+const loginNotStored = (host: string): string =>
+  `Hirdman Radar: the login page of ${host} is not stored in Caido, so its finding shows another request to the host`;
 
 /** The part of Caido's SDK the findings use. */
 interface FindingsSdk {
@@ -37,14 +41,13 @@ interface FindingsSdk {
 interface CreateOptions {
   /** "Create findings for selected hosts": a finding the user deleted in Caido is created again. */
   readonly force: boolean;
-  /** The stored request of each host's login page, by host, as the traffic noted it. */
+  /** The stored request of each host's login page, by host, as the traffic noted it; it wins over the lookup. */
   readonly loginRequests?: ReadonlyMap<string, string>;
 }
 
-/** A finding to place, with its record and, for a login page finding, the request of the page. */
-interface Item {
+/** A finding to place and, for a login page finding, the request of the page the traffic noted. */
+interface Ask {
   readonly planned: PlannedFinding;
-  readonly rec: FindingRecord | undefined;
   readonly loginRequestId: string | undefined;
 }
 
@@ -59,9 +62,23 @@ interface Placed {
   pending: number;
 }
 
-/** An HTTPQL filter on one host; the host is quoted, its quotes and backslashes escaped. */
+/** Quoted for HTTPQL: its quotes and backslashes escaped. */
+function quoted(s: string): string {
+  return `"${s.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+}
+
+/** An HTTPQL filter on one host. */
 function hostFilter(host: string): string {
-  return `req.host.eq:"${host.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+  return `req.host.eq:${quoted(host)}`;
+}
+
+/**
+ * Requests to the host under the login path, as Burp's LoginLookup matched them: "/owa/" also takes "/owa", "/" takes
+ * every path, and case is ignored (Caido's like is case-insensitive).
+ */
+function loginFilter(host: string, path: string): string {
+  const prefix = path.endsWith("/") ? path.slice(0, -1) : path;
+  return `${hostFilter(host)} and req.path.like:${quoted(`${prefix}%`)}`;
 }
 
 /** The items by host, hosts and items in the order given. */
@@ -96,6 +113,8 @@ export class CaidoFindings {
     | { readonly projectId: string; readonly ids: Map<string, Set<string>> }
     | undefined;
   private countSkipLogged = false;
+  /** Hosts whose login page was not found stored: logged once each. */
+  private readonly notStoredLogged = new Set<string>();
 
   constructor(
     private readonly sdk: FindingsSdk,
@@ -126,18 +145,13 @@ export class CaidoFindings {
     return this.serial(async () => {
       const done: Placed = { created: 0, pending: 0 };
       for (const [host, list] of byHost(planned, (p) => p.host)) {
-        const items: Item[] = [];
-        for (const p of list) {
-          const rec = await this.repo.findings.get(projectId, host, p.kind);
-          items.push({
-            planned: p,
-            rec,
-            loginRequestId: p.loginPage
-              ? (opts.loginRequests?.get(host) ?? rec?.requestId)
-              : undefined,
-          });
-        }
-        await this.placeHost(projectId, host, items, opts.force, done);
+        const asks = list.map((p) => ({
+          planned: p,
+          loginRequestId: p.loginPage
+            ? opts.loginRequests?.get(host)
+            : undefined,
+        }));
+        await this.placeHost(projectId, host, asks, opts.force, done);
       }
       return done;
     });
@@ -150,60 +164,66 @@ export class CaidoFindings {
   drainPending(projectId: string): Promise<number> {
     return this.serial(async () => {
       if (!(await this.isCurrent(projectId))) return 0;
-      const items: Item[] = [];
+      const asks: Ask[] = [];
       for (const rec of await this.repo.findings.pending(projectId)) {
         // A record whose payload did not read was logged by the repo; it stays as it is.
-        if (rec.payload === undefined) continue;
-        items.push({
-          planned: rec.payload,
-          rec,
-          loginRequestId: rec.payload.loginPage ? rec.requestId : undefined,
-        });
+        if (rec.payload !== undefined) {
+          asks.push({ planned: rec.payload, loginRequestId: undefined });
+        }
       }
       const done: Placed = { created: 0, pending: 0 };
-      for (const [host, list] of byHost(items, (i) => i.planned.host)) {
+      for (const [host, list] of byHost(asks, (a) => a.planned.host)) {
         await this.placeHost(projectId, host, list, true, done);
       }
       return done.created;
     });
   }
 
-  /** One host's findings, in order; the host's anchor is found once. */
+  /**
+   * One host's findings, in order; the host's anchor is found once. The project is asked for before each finding and
+   * again after each answer from Caido, right before anything is written: the user may switch projects at any time.
+   */
   private async placeHost(
     projectId: string,
     host: string,
-    items: readonly Item[],
+    asks: readonly Ask[],
     force: boolean,
     done: Placed,
   ): Promise<void> {
     let anchor: Anchor | undefined;
-    const hostAnchor = async (): Promise<Anchor | undefined> => {
-      anchor ??= await this.hostAnchor(projectId, host, items);
-      return anchor;
-    };
-    const toPending = async (item: Item): Promise<void> => {
-      await this.repo.findings.put({
-        projectId,
-        host,
-        kind: item.planned.kind,
-        state: "pending",
-        findingId: item.rec?.findingId,
-        requestId: item.loginRequestId ?? item.rec?.requestId,
-        payload: item.planned,
-      });
-      done.pending++;
-    };
     try {
-      for (const item of items) {
-        const { planned, rec } = item;
-        // Asked before each finding and again before each write: the user may switch projects at any time.
-        if (!(await this.isCurrent(projectId))) {
+      for (const ask of asks) {
+        const { planned } = ask;
+        const rec = await this.repo.findings.get(projectId, host, planned.kind);
+        // A pending login finding keeps the login request the traffic noted.
+        const loginId = planned.loginPage
+          ? (ask.loginRequestId ??
+            (rec?.state === "pending" ? rec.requestId : undefined))
+          : undefined;
+        const toPending = async (): Promise<void> => {
           const made = rec?.state === "created" || rec?.state === "deleted";
-          if (force || !made) await toPending(item);
+          if (made && !force) return;
+          await this.repo.findings.put({
+            projectId,
+            host,
+            kind: planned.kind,
+            state: "pending",
+            findingId: rec?.findingId,
+            requestId: planned.loginPage ? loginId : rec?.requestId,
+            payload: planned,
+          });
+          done.pending++;
+        };
+        if (!(await this.isCurrent(projectId))) {
+          await toPending();
           continue;
         }
         if (rec?.state === "deleted" && !force) continue;
         const had = await this.sdk.findings.get(planned.dedupeKey);
+        if (!(await this.isCurrent(projectId))) {
+          await toPending();
+          continue;
+        }
         if (had !== undefined) {
           if (rec?.state !== "created" || rec.findingId !== had.getId()) {
             await this.repo.findings.put({
@@ -222,11 +242,15 @@ export class CaidoFindings {
           await this.repo.findings.put({ ...rec, state: "deleted" });
           if (!force) continue;
         }
-        const shown =
-          (await this.loginAnchor(host, item.loginRequestId)) ??
-          (await hostAnchor());
+        let shown = planned.loginPage
+          ? await this.loginAnchor(host, planned.loginPath, loginId)
+          : undefined;
+        if (shown === undefined) {
+          anchor ??= await this.hostAnchor(projectId, host);
+          shown = anchor;
+        }
         if (shown === undefined || !(await this.isCurrent(projectId))) {
-          await toPending(item);
+          await toPending();
           continue;
         }
         let made: Finding;
@@ -261,30 +285,50 @@ export class CaidoFindings {
     return (await this.projects.currentId()) === projectId;
   }
 
-  /** The stored request of the host's login page; undefined when there is none, or it is gone or unreadable. */
+  /**
+   * The stored request of the host's login page: the one the traffic noted, else the newest request to the host under
+   * the login path, as Burp's LoginLookup. Undefined when none is stored (logged once per host) or Caido cannot be read
+   * (logged); the finding then shows another request to the host.
+   */
   private async loginAnchor(
     host: string,
+    path: string | undefined,
     id: string | undefined,
   ): Promise<Anchor | undefined> {
-    if (id === undefined) return undefined;
     try {
-      const found = await this.sdk.requests.get(id);
-      return found === undefined ? undefined : { id, request: found.request };
+      if (id !== undefined) {
+        const noted = await this.sdk.requests.get(id);
+        if (noted !== undefined) return { id, request: noted.request };
+      }
+      if (path !== undefined) {
+        const page = await this.sdk.requests
+          .query()
+          .filter(loginFilter(host, path))
+          .descending("req", "created_at")
+          .first(1)
+          .execute();
+        const found = page.items[0]?.request;
+        if (found !== undefined) return { id: found.getId(), request: found };
+      }
     } catch (e) {
       this.log(loginUnread(host), e);
       return undefined;
     }
+    if (!this.notStoredLogged.has(host)) {
+      this.notStoredLogged.add(host);
+      this.log(loginNotStored(host));
+    }
+    return undefined;
   }
 
   /**
-   * The last stored request to the host; else a request a finding of the host showed before, which is how the GET /
-   * record is reused; else a new GET / record, made only while the project is still the current one (undefined when it
-   * is not).
+   * The last stored request to the host; else a request any record of the host in the project showed before, which is
+   * how the GET / record is reused; else a new GET / record, made only while the project is still the current one
+   * (undefined when it is not).
    */
   private async hostAnchor(
     projectId: string,
     host: string,
-    items: readonly Item[],
   ): Promise<Anchor | undefined> {
     const page = await this.sdk.requests
       .query()
@@ -294,12 +338,9 @@ export class CaidoFindings {
       .execute();
     const last = page.items[0]?.request;
     if (last !== undefined) return { id: last.getId(), request: last };
-    const saved = new Set(
-      items.flatMap((i) =>
-        i.rec?.requestId === undefined ? [] : [i.rec.requestId],
-      ),
-    );
-    for (const id of saved) {
+    for (const id of new Set(
+      await this.repo.findings.requestIds(projectId, host),
+    )) {
       const found = await this.sdk.requests.get(id);
       if (found !== undefined) return { id, request: found.request };
     }
@@ -324,7 +365,7 @@ export class CaidoFindings {
     const ids = new Map<string, Set<string>>(
       hosts.map((h) => [h.toLowerCase(), new Set<string>()]),
     );
-    for (const node of await findingNodes(this.sdk.graphql)) {
+    for (const node of await findingNodes(this.sdk.graphql, this.log)) {
       if (node.reporter === REPORTER || node.hidden) continue;
       const set = ids.get(node.host.toLowerCase());
       if (set !== undefined && set.size < MAX_OTHER_PER_HOST) set.add(node.id);

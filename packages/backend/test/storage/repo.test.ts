@@ -393,6 +393,42 @@ describe("repo", () => {
     });
   });
 
+  it("a login page payload keeps its path, and the request ids of a host's records are listed", async () => {
+    const s = await setup();
+    const login: PlannedFinding = {
+      ...plannedFinding("a.example.com", "login_page"),
+      loginPage: true,
+      loginPath: "/owa/",
+    };
+    await s.repo.findings.put({
+      projectId: P1,
+      host: "a.example.com",
+      kind: "login_page",
+      state: "pending",
+      payload: login,
+    });
+    expect((await reopen(s).findings.pending(P1))[0]?.payload).toEqual(login);
+    for (const [kind, requestId, projectId, host] of [
+      ["stealer_logs", "7", P1, "a.example.com"],
+      ["work_accounts", "9", P1, "a.example.com"],
+      ["stealer_logs", "8", P1, "b.example.com"],
+      ["stealer_logs", "6", P2, "a.example.com"],
+    ] as const) {
+      await s.repo.findings.put({
+        projectId,
+        host,
+        kind,
+        state: "created",
+        requestId,
+      });
+    }
+    expect(await s.repo.findings.requestIds(P1, "a.example.com")).toEqual([
+      "7",
+      "9",
+    ]);
+    expect(await s.repo.findings.requestIds(P1, "c.example.com")).toEqual([]);
+  });
+
   it("a finding payload that cannot be read loads without it and is logged", async () => {
     const s = await setup();
     s.db.sync.exec(
