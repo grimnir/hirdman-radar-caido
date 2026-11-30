@@ -355,11 +355,19 @@ describe("results export", () => {
   });
 
   // Added for Caido.
-  it("export keeps tool 'Hirdman Radar' and adds app 'caido'", () => {
+  it("export is Burp 0.3.0's format with tool 'Hirdman Radar' and no extra field", () => {
     const root = parsed(json(rows));
     expect(root.tool).toBe("Hirdman Radar");
-    expect(root.app).toBe("caido");
-    expect(Object.keys(root).slice(0, 3)).toEqual(["tool", "app", "schema"]);
+    expect(Object.keys(root)).toEqual([
+      "tool",
+      "schema",
+      "version",
+      "exported_at",
+      "domain",
+      "report_url",
+      "note",
+      "hosts",
+    ]);
   });
 
   it("a time with milliseconds is written as Java's Instant writes it", () => {

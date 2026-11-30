@@ -256,7 +256,6 @@ export {
   CSV_HEADER,
   type CsvContext,
   csvCell,
-  EXPORT_APP,
   EXPORT_NOTE,
   EXPORT_SCHEMA,
   exportCsv,

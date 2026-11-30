@@ -58,8 +58,6 @@ const INT_MAX = 2_147_483_647;
 
 const TOP = new Set([
   "tool",
-  // Written by the Caido plugin next to the tool name.
-  "app",
   "schema",
   "version",
   "exported_at",

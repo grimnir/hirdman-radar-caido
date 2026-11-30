@@ -20,20 +20,13 @@ import {
 import { readGolden } from "../support/goldens";
 
 // The export-* cases of FormatGoldenTest (the project-* cases are in test/format). The golden files are Burp 0.3's and are
-// never regenerated here. A Caido export differs from export-0.3.json by one line only: "app": "caido" after the tool.
+// never regenerated here. A Caido export is the same bytes as export-0.3.json.
 
 const CSV_HEADER_020 =
   "host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records," +
   "latest_breach,checked_at,breach_sources,findings,login_page,change";
 const WRITTEN_CHECKED = Date.parse("2026-11-18T09:30:00Z");
 const WRITTEN_EARLIER = Date.parse("2026-11-10T08:00:00Z");
-
-/** The golden with the one line a Caido export adds, "app", after "tool". */
-function withApp(golden: string): string {
-  const tool = '  "tool": "Hirdman Radar",\n';
-  expect(golden.startsWith(`{\n${tool}`)).toBe(true);
-  return golden.replace(tool, `${tool}  "app": "caido",\n`);
-}
 
 function written(
   kind: string,
@@ -181,8 +174,7 @@ describe("export golden files", () => {
   });
 
   it("jsonExportIsWrittenAsTheGolden", () => {
-    // Compared with the golden with "app" inserted: that is the only difference from Burp 0.3's file.
-    expect(sampleJson()).toBe(withApp(readGolden("export-0.3.json")));
+    expect(sampleJson()).toBe(readGolden("export-0.3.json"));
   });
 
   it("jsonExportGoldenImportsIntoTheSampleRows", () => {

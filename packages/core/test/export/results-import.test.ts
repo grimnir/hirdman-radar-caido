@@ -863,13 +863,19 @@ describe("results import", () => {
   // Added for Caido.
   it("Burp 0.3.0 import rules accept a Caido export", () => {
     const text = exported([leaky, clean, failed, found]);
-    const root = JSON.parse(text) as J;
-    expect(root.app).toBe("caido");
+    // Strict schema-2 mode: unknown fields are refused, so a clean read means the export is exactly Burp's.
+    expect((JSON.parse(text) as J).schema).toBe(2);
     const imported = importJson(text, NOW);
     expect(imported.notes).toEqual([]);
     expect(imported.skipped).toBe(0);
     expect(imported.rows).toHaveLength(4);
     expect(imported.domain).toBe("example.com");
+  });
+
+  it("a file with an extra top-level field such as app is refused by the strict schema-2 rules", () => {
+    expect(refusal(edited((root) => (root.app = "caido")))).toBe(
+      'unknown field "app"',
+    );
   });
 
   it("a count past the exact range of a number is refused", () => {

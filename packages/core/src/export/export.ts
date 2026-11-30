@@ -29,8 +29,6 @@ export const EXPORT_NOTE =
   "Counts only: no accounts, passwords, raw records or dumps.";
 /** The JSON layout: 2 writes codes for status, risk and login page; a file without it is from 0.2, which wrote labels. */
 export const EXPORT_SCHEMA = 2;
-/** Written next to the tool name, so a reader can tell the Caido plugin's file from the Burp extension's. */
-export const EXPORT_APP = "caido";
 export const CSV_HEADER =
   "host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,latest_breach," +
   "checked_at,breach_sources,findings,login_page,change," +
@@ -147,7 +145,7 @@ function hostJson(r: HostResult, inScope: boolean): Record<string, unknown> {
 }
 
 /**
- * The JSON file: Burp 0.3.0's schema, layout and field order, with "app": "caido" after the tool name. Counts a check did
+ * The JSON file: Burp 0.3.0's schema, layout and field order. Counts a check did
  * not produce are null, never 0.
  */
 export function exportJson(
@@ -156,7 +154,6 @@ export function exportJson(
 ): string {
   const root: Record<string, unknown> = {};
   root.tool = "Hirdman Radar";
-  root.app = EXPORT_APP;
   root.schema = EXPORT_SCHEMA;
   root.version = ctx.version;
   root.exported_at = instant(ctx.nowMs);
