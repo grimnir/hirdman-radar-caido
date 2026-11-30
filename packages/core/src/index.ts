@@ -424,6 +424,7 @@ export {
   HostHarvest,
 } from "./traffic/host-harvest";
 export {
+  hasHighlightColor,
   HistoryMarks,
   HIGHLIGHT_HIGH,
   HIGHLIGHT_MEDIUM,

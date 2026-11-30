@@ -10,6 +10,12 @@ const CREATE_REQUEST =
 const FINDINGS_PAGE =
   "query ($after: String) { findings(first: 500, after: $after) { pageInfo { hasNextPage endCursor } nodes { id host reporter hidden } } }";
 const PROJECTS = "query { projects { id } }";
+// Caido's own HTTP History menu reads and writes a row's colour through these (checked on caido-cli): a request
+// without a colour has color null, and an id the current project does not hold gives request null.
+const REQUEST_COLOR =
+  "query ($id: ID!) { request(id: $id) { metadata { color } } }";
+const SET_REQUEST_COLOR =
+  "mutation ($id: ID!, $input: UpdateRequestMetadataInput!) { updateRequestMetadata(id: $id, input: $input) { metadata { color } } }";
 
 /** 500 findings a page: past 100 000 findings of a project the counts stop reading. */
 const MAX_PAGES = 200;
@@ -179,5 +185,42 @@ export async function projectIds(gql: GraphQLSDK): Promise<string[]> {
   }
   return list.flatMap((p) =>
     isRecord(p) && typeof p["id"] === "string" ? [p["id"]] : [],
+  );
+}
+
+/**
+ * The HTTP History colour of a request of the current project: "" when it has none (Caido says null), undefined when
+ * the project holds no request with that id.
+ */
+export async function requestColor(
+  gql: GraphQLSDK,
+  id: string,
+): Promise<string | undefined> {
+  const data = dataOf(
+    await gql.execute(REQUEST_COLOR, { id }),
+    "the colour of a request",
+  );
+  const request = isRecord(data) ? data["request"] : undefined;
+  if (request === null) return undefined;
+  const metadata = isRecord(request) ? request["metadata"] : undefined;
+  const color = isRecord(metadata) ? metadata["color"] : undefined;
+  if (color === null) return "";
+  if (typeof color !== "string") {
+    throw new Error(
+      "Caido's answer about the colour of a request could not be read",
+    );
+  }
+  return color;
+}
+
+/** Sets the HTTP History colour of a request of the current project; the colour is all that changes. */
+export async function setRequestColor(
+  gql: GraphQLSDK,
+  id: string,
+  color: string,
+): Promise<void> {
+  dataOf(
+    await gql.execute(SET_REQUEST_COLOR, { id, input: { color } }),
+    "the colour of a request",
   );
 }

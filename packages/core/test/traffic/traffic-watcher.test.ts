@@ -357,6 +357,25 @@ describe("TrafficWatcher", () => {
     expect(s.scopeAsked()).toBe(0);
   });
 
+  it("wantsScope says whether noteRequest would ask the scope now", async () => {
+    // The Caido adapter asks the scope asynchronously, so it asks first whether the answer is wanted.
+    const s = setup();
+    expect(s.watcher.wantsScope("a.example.com")).toBe(true);
+    expect(s.watcher.wantsScope(undefined)).toBe(false);
+    expect(s.watcher.wantsScope("")).toBe(false);
+    s.request("a.example.com", true);
+    expect(s.watcher.wantsScope("a.example.com")).toBe(false);
+    s.request("b.example.com", false);
+    expect(s.watcher.wantsScope("b.example.com")).toBe(true);
+    await s.clock.advance(MIN);
+    expect(s.watcher.wantsScope("a.example.com")).toBe(true);
+    s.state.enabled = false;
+    expect(s.watcher.wantsScope("c.example.com")).toBe(false);
+    s.state.enabled = true;
+    s.state.isPrivate = true;
+    expect(s.watcher.wantsScope("c.example.com")).toBe(false);
+  });
+
   // not ported: extensionTrafficIsIgnored, intruderScannerAndSequencerRequestsAreNotNoted, intruderAndScannerResponsesAreNotLookedAt,
   // sequencerResponsesAreNotLookedAt, burpAiResponsesAreNotLookedAtButItsHostsAreNoted, everyHostBurpSendsToIsReportedExceptTheExtensions
   // (Burp's ToolType; the Caido adapter decides which requests reach noteRequest and seen)

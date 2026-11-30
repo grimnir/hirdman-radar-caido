@@ -94,6 +94,20 @@ export class TrafficWatcher {
   }
 
   /**
+   * Whether `noteRequest` for this host would ask its scope now: the watch is on, the project is not Private and the host
+   * is not noted yet. The Caido adapter tests scope asynchronously, so it asks this first and skips a test it does not
+   * need.
+   */
+  wantsScope(host: string | undefined): boolean {
+    return (
+      host !== undefined &&
+      host !== "" &&
+      !this.noted.has(host) &&
+      this.active()
+    );
+  }
+
+  /**
    * A request passed. Scope can depend on the path, so only an in-scope answer is remembered; `inScope` is asked only for
    * a host not yet noted. `checkedAtMs`: when the host's row was last checked, if it was.
    */

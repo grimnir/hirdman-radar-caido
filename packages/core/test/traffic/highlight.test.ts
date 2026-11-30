@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hasHighlightColor,
+  HIGHLIGHT_HIGH,
+  HIGHLIGHT_MEDIUM,
   HIGHLIGHT_NOTE,
   highlightColor,
   highlightMark,
@@ -40,10 +43,10 @@ describe("highlightColor", () => {
     const store = new ResultStore();
     expect(
       highlightColor(row(store, "vpn.example.com", "high", 12, 3), undefined),
-    ).toBe("red");
+    ).toBe(HIGHLIGHT_HIGH);
     expect(
       highlightColor(row(store, "mail.example.com", "medium", 0, 0, 1), "none"),
-    ).toBe("orange");
+    ).toBe(HIGHLIGHT_MEDIUM);
   });
 
   it("low risk, clean and unknown hosts are left alone", () => {
@@ -65,8 +68,34 @@ describe("highlightColor", () => {
     const store = new ResultStore();
     const r = row(store, "vpn.example.com", "high", 2);
     expect(highlightColor(r, "green")).toBeUndefined();
-    expect(highlightColor(r, "")).toBe("red");
-    expect(highlightColor(r, "NONE")).toBe("red");
+    expect(highlightColor(r, "")).toBe(HIGHLIGHT_HIGH);
+    expect(highlightColor(r, "NONE")).toBe(HIGHLIGHT_HIGH);
+    // Caido's "No color" item writes "transparent".
+    expect(highlightColor(r, "transparent")).toBe(HIGHLIGHT_HIGH);
+    expect(highlightColor(r, "var(--c-highlight-color-green)")).toBeUndefined();
+  });
+
+  it("the colours are the strings Caido's own Highlight menu writes", () => {
+    // Read from the HTTP History row menu of Caido's caido-cli and written back there through updateRequestMetadata.
+    expect(HIGHLIGHT_HIGH).toBe("var(--c-highlight-color-red)");
+    expect(HIGHLIGHT_MEDIUM).toBe("var(--c-highlight-color-orange)");
+  });
+
+  it("no colour is null, empty, none or transparent; anything else is the users", () => {
+    for (const none of [
+      undefined,
+      "",
+      " ",
+      "none",
+      "NONE",
+      "transparent",
+      "Transparent",
+    ]) {
+      expect(hasHighlightColor(none)).toBe(false);
+    }
+    for (const mine of ["var(--c-highlight-color-blue)", "#bb3829", "red"]) {
+      expect(hasHighlightColor(mine)).toBe(true);
+    }
   });
 });
 
@@ -77,7 +106,7 @@ describe("highlightMark", () => {
     expect(highlightMark(r, "", undefined)).toEqual({
       notes:
         "Hirdman Radar: High risk, 12 infostealer records, 3 work email records",
-      color: "red",
+      color: HIGHLIGHT_HIGH,
     });
   });
 
@@ -86,7 +115,7 @@ describe("highlightMark", () => {
     const r = row(store, "mail.example.com", "medium", 0, 0, 1);
     expect(highlightMark(r, undefined, "none")).toEqual({
       notes: "Hirdman Radar: Medium risk, 1 host login record",
-      color: "orange",
+      color: HIGHLIGHT_MEDIUM,
     });
   });
 
@@ -119,7 +148,7 @@ describe("highlightMark", () => {
     const r = row(store, "vpn.example.com", "high", 2);
     const once = highlightMark(r, undefined, undefined);
     expect(once?.notes.startsWith(HIGHLIGHT_NOTE)).toBe(true);
-    expect(highlightMark(r, once?.notes, "red")).toBeUndefined();
+    expect(highlightMark(r, once?.notes, HIGHLIGHT_HIGH)).toBeUndefined();
   });
 
   // not ported: aResponseThatCannotBeReadPassesAndIsLoggedOnce, responsesToTheBrowserPassUnchanged, offLeavesEverythingAlone

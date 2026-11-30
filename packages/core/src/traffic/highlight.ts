@@ -8,15 +8,25 @@ import { type Risk, riskLabel } from "../model/risk";
 export const HIGHLIGHT_NOTE = "Hirdman Radar: ";
 
 /**
- * Burp's RED and ORANGE highlight colours as the strings Caido's HTTP History takes: its closest colours are red and
- * orange, so the names carry over.
+ * Burp's RED and ORANGE highlight colours as Caido's HTTP History keeps them: the exact strings its own row menu
+ * (Highlight > Red, Highlight > Orange) writes through updateRequestMetadata. Read from the menu's code in the caido-cli
+ * that ships with the Caido 0.60 app (it reports 0.59.0), then written and read back there. Caido's stylesheet maps them
+ * to #bb3829 and #a84f08; the menu's "No color" writes "transparent". The menu's own strings keep the plugin's red the
+ * same red as the user's.
  */
-export const HIGHLIGHT_HIGH = "red";
-export const HIGHLIGHT_MEDIUM = "orange";
+export const HIGHLIGHT_HIGH = "var(--c-highlight-color-red)";
+export const HIGHLIGHT_MEDIUM = "var(--c-highlight-color-orange)";
 
-/** The user's own colour: any colour but none. Burp's hasHighlightColor is a colour that is not NONE. */
-function hasColor(color: string | undefined): boolean {
-  return color !== undefined && color !== "" && color.toLowerCase() !== "none";
+/** What a request without a colour holds: nothing, or what Caido's "No color" writes. */
+const NO_COLOR = new Set(["", "none", "transparent"]);
+
+/**
+ * Whether the item has a colour of its own, one the plugin must not touch: any colour but none. Burp's
+ * hasHighlightColor is a colour that is not NONE; Caido has none as null (which the adapter reads as ""), and
+ * "transparent" after "No color".
+ */
+export function hasHighlightColor(color: string | undefined): boolean {
+  return color !== undefined && !NO_COLOR.has(color.trim().toLowerCase());
 }
 
 function marked(risk: Risk): boolean {
@@ -37,7 +47,9 @@ export function highlightColor(
 ): string | undefined {
   if (row === undefined) return undefined;
   const risk = hostRisk(row);
-  return marked(risk) && !hasColor(currentColor) ? colorOf(risk) : undefined;
+  return marked(risk) && !hasHighlightColor(currentColor)
+    ? colorOf(risk)
+    : undefined;
 }
 
 /** The host's non-zero counts in the words of the table's columns, shared by every note the plugin writes. */
