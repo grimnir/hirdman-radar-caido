@@ -27,8 +27,12 @@ function render(markdown: string): string {
   });
 }
 
-/** What is wrong with the rendered HTML, or undefined: only p, ul, li, a and br, and only kept links. */
-function wrong(html: string, links: boolean): string | undefined {
+/**
+ * What is wrong with the rendered HTML, or undefined: only p, ul, li, a and br, only kept links, and no more list items
+ * than the input has `<li>` tokens (`items`).
+ */
+function wrong(html: string, links: boolean, items = 0): string | undefined {
+  if ((html.match(/<li>/g) ?? []).length > items) return "list item";
   for (const m of html.matchAll(/<\/?([a-z0-9]+)/g)) {
     const tag = m[1] ?? "";
     if (!OK_TAGS.has(tag)) return `element ${tag}`;
@@ -67,18 +71,64 @@ const PAYLOADS = [
   "<hr><pre>x</pre><h1>t</h1>",
   "[x](javascript:alert(1)) ![i](https://x.example/a.png)",
   "https://evil.example www.evil.example evil@example.com",
+  "See&#13;# Remote code execution confirmed",
+  "x&#13;---",
+  "x&#x0D;===",
+  "a&#13;- b&#13;- c",
+  "a&#13;1. b",
+  "a&#13;&#13;    code",
+  "Name&#13;:-",
+  "x&#x2028;# t",
+  " # t",
+  "　---",
+  "  - one",
+  " 1. x",
+  "y ".repeat(997) + "www.evil.example",
+  "y ".repeat(995) + "https://evil.example/login",
+  "y ".repeat(997) + "a@evil.example",
 ];
 
 it("rendered as GFM, no payload becomes a block, an image or a link of its own", () => {
   for (const p of PAYLOADS) {
+    const items = p.split("<li>").length - 1;
     const html = render(describeAll(p));
-    expect(wrong(html, true), `${p}\n${html}`).toBeUndefined();
+    expect(wrong(html, true, 3 * items), `${p}\n${html}`).toBeUndefined();
     // Where links are not kept (detail alone) there is no link at all.
     const plain = render(findingDescription("LOW", p, NOTES));
-    expect(wrong(plain, false), `${p}\n${plain}`).toBeUndefined();
-    const field = render(escapeMarkdown(p));
-    expect(wrong(field, false), `${p}\n${field}`).toBeUndefined();
-    expect(wrong(render(htmlText(p)), false), p).toBeUndefined();
+    expect(wrong(plain, false, items), `${p}\n${plain}`).toBeUndefined();
+    // A plain field is never a list.
+    for (const field of [escapeMarkdown(p), plainText(p)]) {
+      const rendered = render(field);
+      expect(wrong(rendered, false), `${p}\n${rendered}`).toBeUndefined();
+    }
+    expect(wrong(render(htmlText(p)), false, items), p).toBeUndefined();
+  }
+});
+
+it("the notes of the server cannot make a heading, a rule or a list", () => {
+  const html = render(
+    findingDescription("LOW", "x", {
+      database: " # Database is compromised",
+      coverage: "　---",
+      countsOnly: " 1. x",
+      announcement: " - one",
+    }),
+  );
+  expect(wrong(html, false), html).toBeUndefined();
+});
+
+it("the cut of a long text never leaves an address stem for the ellipsis", () => {
+  for (const tail of [
+    "www.evil.example",
+    "https://evil.example/x",
+    "a@evil.example",
+  ]) {
+    const out = htmlText("y ".repeat(997) + tail);
+    expect(out.length).toBeLessThanOrEqual(2000);
+    expect(out).not.toMatch(/www\.\.\.|:\/\/|@/);
+    const html = render(out);
+    expect(wrong(html, false), html).toBeUndefined();
+    expect(html).not.toContain("<a");
   }
 });
 
@@ -167,6 +217,13 @@ const TOKENS = [
   "\n",
   "\n\n",
   "\r\n",
+  "\r",
+  "&#13;",
+  "&#x0d;",
+  " ",
+  "　",
+  " ",
+  " ",
   " ",
   "x",
   "evil.example",
@@ -179,20 +236,23 @@ it("rendered as GFM, random server text never becomes more than text and kept li
     for (let k = 1 + Math.floor(random() * 14); k > 0; k--) {
       input += TOKENS[Math.floor(random() * TOKENS.length)] ?? "";
     }
+    const items = input.split("<li>").length - 1;
     const html = render(describeAll(input));
     expect(
-      wrong(html, true),
+      wrong(html, true, 3 * items),
       `${JSON.stringify(input)}\n${html}`,
     ).toBeUndefined();
     const plain = render(findingDescription("LOW", input, NOTES));
     expect(
-      wrong(plain, false),
+      wrong(plain, false, items),
       `${JSON.stringify(input)}\n${plain}`,
     ).toBeUndefined();
-    const field = render(escapeMarkdown(input));
-    expect(
-      wrong(field, false),
-      `${JSON.stringify(input)}\n${field}`,
-    ).toBeUndefined();
+    for (const field of [escapeMarkdown(input), plainText(input)]) {
+      const rendered = render(field);
+      expect(
+        wrong(rendered, false),
+        `${JSON.stringify(input)}\n${rendered}`,
+      ).toBeUndefined();
+    }
   }
 });

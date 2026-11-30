@@ -95,7 +95,9 @@ function escapeChar(ch: string, s: string, i: number, prev: string): string {
  * Text as Markdown text. `tail` is the end of what comes before it: it tells whether the text starts a line, how many
  * line breaks are already there, and which character the first one follows. Runs of line breaks shrink to one blank line.
  */
-function escapeText(s: string, tail: string, atStart: boolean): string {
+function escapeText(text: string, tail: string, atStart: boolean): string {
+  // Every line ending counts, however it was written (CR, CRLF, the Unicode separators).
+  const s = text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
   let out = "";
   let start = atStart;
   let nl = tail.endsWith("\n\n") ? 2 : tail.endsWith("\n") ? 1 : 0;
@@ -107,7 +109,7 @@ function escapeText(s: string, tail: string, atStart: boolean): string {
       start = true;
       continue;
     }
-    if (start && (ch === " " || ch === "\t")) continue;
+    if (start && /\s/.test(ch)) continue;
     nl = 0;
     if (start) {
       start = false;
@@ -304,11 +306,18 @@ function cap(c: Converted, max: number): string {
   for (const [from, to] of c.spans) {
     if (from < cut && cut < to) cut = from;
   }
+  const after = Math.max(
+    0,
+    ...c.spans.map(([, to]) => to).filter((to) => to <= cut),
+  );
   let t = c.text.slice(0, cut).replace(/\s+$/, "");
   t = t.replace(/&[#A-Za-z0-9]*$/, "");
   const slashes = /\\+$/.exec(t);
   if (slashes !== null && slashes[0].length % 2 === 1) t = t.slice(0, -1);
   if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
+  // A stem such as "www" or "https:" would be an address once the dots follow; the cut leaves it out.
+  const stem = /\S*(?:www|:|@)\S*$/i.exec(t.slice(after));
+  if (stem !== null) t = t.slice(0, after + stem.index);
   return `${t.replace(/\s+$/, "")}...`;
 }
 
