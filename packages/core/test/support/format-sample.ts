@@ -1,14 +1,16 @@
 import {
   breachSource,
   DOMAIN_HISTORY_EMPTY,
-  domainCard,
   type DomainCard,
+  domainCard,
   type DomainHistory,
+  exportCsv,
+  exportJson,
   type Finding,
   historyEntry,
   historyWith,
-  type HostResult,
   hostResult,
+  type HostResult,
   finding as makeFinding,
   previous,
   PREVIOUS_FIRST,
@@ -212,4 +214,30 @@ export function sorted(rows: readonly HostResult[]): HostResult[] {
   return [...rows].sort((a, b) =>
     a.host < b.host ? -1 : a.host > b.host ? 1 : 0,
   );
+}
+
+const VERSION = "0.0.0-golden";
+const SITE = "https://scan.example.com";
+/** The moment of the sample exports. */
+export const NOW = Date.parse("2026-11-20T12:00:00Z");
+
+function inScope(host: string): boolean {
+  return host.startsWith("vpn.") || host.startsWith("www.");
+}
+
+/** The JSON export of the sample rows, as the plugin writes it. */
+export function sampleJson(): string {
+  return exportJson(sampleRows(), {
+    domain: DOMAIN,
+    inScope,
+    site: SITE,
+    version: VERSION,
+    nowMs: NOW,
+    card: CARD,
+  });
+}
+
+/** The CSV export of the sample rows. */
+export function sampleCsv(): string {
+  return exportCsv(sampleRows(), { inScope, nowMs: NOW });
 }

@@ -197,9 +197,9 @@ export {
   type ResultStoreOptions,
   type Unsubscribe,
 } from "./model/result-store";
+export { MAX_STRING } from "./model/json-reader";
 export {
   MAX_CHARS,
-  MAX_STRING,
   type ProjectBlock,
   type ReadOptions,
   rowFromJson,
@@ -247,3 +247,50 @@ export {
   siteHost,
   siteUrl,
 } from "./issues/planner";
+export {
+  type DiagnosticsFacts,
+  diagnostics,
+  isDefaultServer,
+} from "./export/diagnostics";
+export {
+  CSV_HEADER,
+  type CsvContext,
+  csvCell,
+  EXPORT_APP,
+  EXPORT_NOTE,
+  EXPORT_SCHEMA,
+  exportCsv,
+  exportFileName,
+  exportJson,
+  exportJsonLines,
+  type JsonContext,
+  type JsonLinesContext,
+} from "./export/export";
+export {
+  IMPORT_MAX_CHARS,
+  IMPORT_MAX_HOSTS,
+  IMPORT_MAX_NOTES,
+  IMPORT_MAX_TEXT,
+  ImportRefused,
+  type ImportResult,
+  importJson,
+} from "./export/import";
+export { escapeForReport } from "./export/markdown";
+export {
+  COUNTS_ONLY,
+  hostReportBlock,
+  reportBlock,
+} from "./export/report-block";
+export {
+  HOST_LOGINS_NOTE,
+  markdownSummary,
+  SUMMARY_NOTES,
+  WHOLE_DOMAIN_NOTE,
+} from "./export/summary";
+export {
+  HOSTS_FILE,
+  LOGIN_PAGES_FILE,
+  type TargetLists,
+  targetLists,
+  URLS_FILE,
+} from "./export/targets";

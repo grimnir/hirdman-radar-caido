@@ -168,9 +168,7 @@ describe("format golden files", () => {
     expect(sorted(store.all())).toEqual(sorted(writtenRows(true)));
   });
 
-  // not ported: export format, Task 12: jsonExportWrittenBy010ImportsWithEveryRow, jsonExportWrittenBy020ImportsWithEveryRow,
-  // jsonExportIsWrittenAsTheGolden, jsonExportGoldenImportsIntoTheSampleRows, csvExportIsWrittenAsTheGolden and
-  // csvGoldenKeepsTheHeaderOf020 (the export-* files are copied for it).
+  // The export-* cases of FormatGoldenTest are in test/export/export-golden.test.ts.
 
   it("goldensHoldOnlyExampleHosts", () => {
     const named = /"(?:host|domain)"\s*:\s*"([^"]*)"/g;
