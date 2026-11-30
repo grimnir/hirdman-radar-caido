@@ -28,7 +28,7 @@ describe("HostHarvest", () => {
     const added = harvest.seen(
       html(
         "<a href='https://sso.example.com/x'>x</a> <script src=\"//cdn-int.example.com/a.js\"></script>" +
-          " mail: ops@mail.example.com. and jquery.min.js and other.org",
+          " mail: ops@mail.example.com. and jquery.min.js and example.org",
       ).response,
     );
     expect(hosts()).toEqual([
@@ -69,7 +69,7 @@ describe("HostHarvest", () => {
     const { harvest, hosts } = setup();
     harvest.seen(
       html(
-        "example.com *.wild.example.com a@example.com 10.0.0.1 host.example.com.evil.org " +
+        "example.com *.wild.example.com a@example.com 10.0.0.1 host.example.com.evil.example.org " +
           "x.example.com.internal 192.168.1.example.com",
       ).response,
     );

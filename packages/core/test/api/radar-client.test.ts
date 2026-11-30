@@ -111,11 +111,11 @@ describe("radar client", () => {
     expect(
       (await client.subdomains("example.com", false)).subdomains,
     ).toHaveLength(2);
-    await client.subdomains("a&b=c.com", true);
+    await client.subdomains("a&b=c.example.org", true);
     expect(server.requests()[0]?.path).toBe("/api/v1/subdomains");
     expect(server.requests()[0]?.query).toBe("domain=example.com");
     expect(server.requests()[1]?.query).toBe(
-      "domain=a%26b%3Dc.com&rescan=true",
+      "domain=a%26b%3Dc.example.org&rescan=true",
     );
   });
 
@@ -146,12 +146,18 @@ describe("radar client", () => {
   it("start job rejects odd job id", async () => {
     server.reply(202, '{"job_id":"../admin"}').reply(202, "{}");
     expect(
-      (await fails(() => client.startJob(jobRequestOfDomain("a.com", false))))
-        .kind,
+      (
+        await fails(() =>
+          client.startJob(jobRequestOfDomain("a.example.org", false)),
+        )
+      ).kind,
     ).toBe("malformed");
     expect(
-      (await fails(() => client.startJob(jobRequestOfDomain("a.com", false))))
-        .kind,
+      (
+        await fails(() =>
+          client.startJob(jobRequestOfDomain("a.example.org", false)),
+        )
+      ).kind,
     ).toBe("malformed");
   });
 
@@ -319,8 +325,11 @@ describe("radar client", () => {
     }
     server.reply(202, "{job_id:j1}");
     expect(
-      (await fails(() => client.startJob(jobRequestOfDomain("a.com", false))))
-        .kind,
+      (
+        await fails(() =>
+          client.startJob(jobRequestOfDomain("a.example.org", false)),
+        )
+      ).kind,
     ).toBe("malformed");
   });
 

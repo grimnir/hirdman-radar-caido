@@ -168,12 +168,12 @@ describe("ResultsTable", () => {
     const { w, radar } = await table([
       rowOf("z.example.com", { stealer: 5 }),
       rowOf("a.example.com"),
-      rowOf("x.other.org", { domain: "other.org", stealer: 9 }),
+      rowOf("x.example.org", { domain: "example.org", stealer: 9 }),
     ]);
     expect(hosts(w)).toEqual(["z.example.com", "a.example.com"]);
-    radar.state.domain = "other.org";
+    radar.state.domain = "example.org";
     await settle();
-    expect(hosts(w)).toEqual(["x.other.org"]);
+    expect(hosts(w)).toEqual(["x.example.org"]);
   });
 
   it("the Show chooser narrows the rows with core's filter", async () => {
@@ -693,7 +693,7 @@ describe("ResultsTable, overview of all domains", () => {
   const rows = [
     rowOf("example.com", { stealer: 4, findings: [high()] }),
     rowOf("a.example.com"),
-    rowOf("x.other.org", { domain: "other.org", status: "FOUND" }),
+    rowOf("x.example.org", { domain: "example.org", status: "FOUND" }),
   ];
 
   it("shows one row per domain and the summary of all of them", async () => {
@@ -717,8 +717,8 @@ describe("ResultsTable, overview of all domains", () => {
       .findAll("[data-overview] tbody tr[role=row]")[1]
       ?.trigger("dblclick");
     await settle();
-    expect(radar.state.domain).toBe("other.org");
-    expect(hosts(w)).toEqual(["x.other.org"]);
+    expect(radar.state.domain).toBe("example.org");
+    expect(hosts(w)).toEqual(["x.example.org"]);
   });
 
   it("the domain risk of the server is shown as text", async () => {
@@ -800,7 +800,7 @@ describe("SummaryLine, the done line", () => {
         .trigger("click");
       await settle();
     };
-    radar.state.domain = "other.org";
+    radar.state.domain = "example.org";
     radar.state.search = "left over";
     await click("show-login-leaks");
     expect(radar.state.domain).toBe(D);
@@ -814,7 +814,7 @@ describe("SummaryLine, the done line", () => {
     // The link has done its work.
     expect(w.find('[data-action="check-top"]').exists()).toBe(false);
 
-    radar.state.domain = "other.org";
+    radar.state.domain = "example.org";
     expect(radar.state.rescan).toBe(false);
     await click("rescan-domain");
     expect(radar.state.domain).toBe(D);

@@ -250,7 +250,11 @@ describe("the context menus, RadarMenuTest", () => {
     const s = await setup([row("a.example.com"), row("b.example.com")], {
       project: project({ private: true }),
     });
-    await run(s, COMMAND_IDS.show, rowCtx("b.example.com", "x.unknown.org"));
+    await run(
+      s,
+      COMMAND_IDS.show,
+      rowCtx("b.example.com", "x.unknown.example.org"),
+    );
     expect(s.radar.state.domain).toBe("example.com");
     expect(s.radar.state.selected).toEqual(["b.example.com"]);
     expect(s.fake.goTo).toEqual([PAGE_PATH]);

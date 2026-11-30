@@ -74,8 +74,10 @@ describe("store edges", () => {
   it("aRowThatMovesToAnotherDomainLeavesTheOldOne", () => {
     const s = new ResultStore();
     s.found("example.com", ["a.example.com"]);
-    s.put(hostWithoutCounts("a.example.com", "other.org", "FOUND", undefined));
-    expect(s.domains()).toEqual(["other.org"]);
+    s.put(
+      hostWithoutCounts("a.example.com", "example.org", "FOUND", undefined),
+    );
+    expect(s.domains()).toEqual(["example.org"]);
   });
 
   it("aChangeInOneCountIsNamed", () => {

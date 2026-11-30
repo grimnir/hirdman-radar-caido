@@ -665,9 +665,11 @@ describe("repo", () => {
     const a = apply(live, "example.com", plainCheck("a.example.com"));
     await s.repo.saveRows(P1, [a], []);
     await s.repo.saveDomain(P1, "example.com", CARD);
-    await s.repo.saveDomain(P1, "other.org", CARD);
+    await s.repo.saveDomain(P1, "example.org", CARD);
     await s.repo.saveRows(P1, [{ ...a, domain: "a.example.com" }], []);
-    expect(s.db.rows("domains").map((r) => r["domain"])).toEqual(["other.org"]);
+    expect(s.db.rows("domains").map((r) => r["domain"])).toEqual([
+      "example.org",
+    ]);
   });
 
   it("a removal in one project leaves the card of the same domain in another", async () => {
@@ -686,13 +688,13 @@ describe("repo", () => {
     const s = await setup();
     const before = new ResultStore();
     apply(before, "example.com", plainCheck("a.example.com"));
-    apply(before, "other.org", plainCheck("x.other.org"));
+    apply(before, "example.org", plainCheck("x.example.org"));
     await s.repo.saveRows(P1, before.all(), []);
     await s.repo.setSetting("unrelated", "x");
     const written = s.db.written.length;
     const { store } = await reopen(s).loadProject(P1);
     expect(new Set(store.all())).toEqual(new Set(before.all()));
-    expect(store.domains()).toEqual(["example.com", "other.org"]);
+    expect(store.domains()).toEqual(["example.com", "example.org"]);
     expect(s.db.written.length, "a load writes nothing").toBe(written);
     expect(s.logs).toEqual([]);
   });
@@ -756,7 +758,7 @@ describe("repo", () => {
     const before = new ResultStore();
     apply(before, "example.com", plainCheck("a.example.com"));
     before.found("example.com", ["b.example.com"]);
-    apply(before, "other.org", plainCheck("x.other.org"));
+    apply(before, "example.org", plainCheck("x.example.org"));
     await s.repo.saveRows(P1, before.all(), []);
     const job = new ResultStore();
     const newer = apply(
@@ -769,7 +771,7 @@ describe("repo", () => {
     const { store } = await reopen(s).loadProject(P1);
     expect(store.host("a.example.com")?.work).toBe(9);
     expect(store.host("b.example.com")).toBeDefined();
-    expect(store.host("x.other.org")).toEqual(before.host("x.other.org"));
+    expect(store.host("x.example.org")).toEqual(before.host("x.example.org"));
   });
 
   it("a saved row whose host moved to another domain meanwhile is saved without it", async () => {
@@ -827,15 +829,19 @@ describe("repo", () => {
     const saves = new SaveScheduler(repo, s.clock);
     const live = loaded.store;
     const a = apply(live, "example.com", plainCheck("a.example.com", 9));
-    const fresh = apply(live, "new.net", plainCheck("a.new.net"));
+    const fresh = apply(
+      live,
+      "new.example.org",
+      plainCheck("a.new.example.org"),
+    );
     saves.rowsChanged(P1, [a, fresh], []);
     await saves.flush();
     expect(s.db.rows("hosts")).toEqual([
       ...kept,
       {
         project_id: P1,
-        host: "a.new.net",
-        domain: "new.net",
+        host: "a.new.example.org",
+        domain: "new.example.org",
         row_json: rowToJson(fresh),
       },
     ]);
@@ -869,11 +875,11 @@ describe("repo", () => {
     const saves = new SaveScheduler(repo, s.clock);
     saves.rowsChanged(
       P1,
-      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [apply(store, "new.example.org", plainCheck("a.new.example.org"))],
       [],
     );
     await saves.flush();
-    await expect(repo.saveDomain(P1, "new.net", CARD)).rejects.toThrow(
+    await expect(repo.saveDomain(P1, "new.example.org", CARD)).rejects.toThrow(
       /could not be loaded/,
     );
     expect(s.db.rows("hosts")).toEqual(hosts);
@@ -882,7 +888,7 @@ describe("repo", () => {
     // Another project is not held back.
     await repo.saveRows(
       P2,
-      [apply(store, "other.org", plainCheck("x.other.org"))],
+      [apply(store, "example.org", plainCheck("x.example.org"))],
       [],
     );
     expect(s.db.rows("hosts")).toHaveLength(2);
@@ -928,10 +934,10 @@ describe("repo", () => {
     await expect(repo.saveDomain(P1, "example.com", other)).rejects.toThrow(
       "the saved results of example.com could not be loaded, so they are not overwritten",
     );
-    await repo.saveDomain(P1, "new.net", other);
+    await repo.saveDomain(P1, "new.example.org", other);
     const { store } = await reopen(s).loadProject(P1);
     expect(store.card("example.com")).toEqual(CARD);
-    expect(store.card("new.net")).toEqual(other);
+    expect(store.card("new.example.org")).toEqual(other);
   });
 
   it("a later load that works releases the hold, and the project saves normally again", async () => {
@@ -977,14 +983,18 @@ describe("repo", () => {
     const held = await repo.loadProject(P1);
     expect(held.loadFailed).toBe(true);
     const epoch = repo.holdEpoch(P1);
-    const row = apply(held.store, "new.net", plainCheck("a.new.net"));
+    const row = apply(
+      held.store,
+      "new.example.org",
+      plainCheck("a.new.example.org"),
+    );
     const first = repo.saveRows(P1, [row], [], epoch);
     const loading = repo.loadProject(P1);
     const late = repo.saveRows(P1, [row], ["a.example.com"], epoch);
     await first;
     const good = await loading;
     expect(
-      good.store.host("a.new.net"),
+      good.store.host("a.new.example.org"),
       "the write that ran first",
     ).toBeDefined();
     await expect(late).rejects.toThrow(StaleBatch);
@@ -1016,7 +1026,7 @@ describe("repo", () => {
       P1,
       [
         apply(store, "example.com", plainCheck("a.example.com", 9)),
-        apply(store, "new.net", plainCheck("a.new.net")),
+        apply(store, "new.example.org", plainCheck("a.new.example.org")),
       ],
       [],
     );
@@ -1027,7 +1037,7 @@ describe("repo", () => {
     await s.clock.advance(RETRY_MS);
     const writes = s.db.written
       .slice(scripts)
-      .filter((sql) => sql.includes("a.new.net"));
+      .filter((sql) => sql.includes("a.new.example.org"));
     expect(writes).toHaveLength(1);
     expect(writes[0]).not.toContain("'a.example.com'");
     expect(saves.savingFails(P1)).toBe(true);
@@ -1053,12 +1063,12 @@ describe("repo", () => {
       `INSERT INTO domains (project_id, domain, card_json, history_json) VALUES ('${P1}', 'example.com', '{broken', '[1]')`,
     );
     s.db.sync.exec(
-      `INSERT INTO domains (project_id, domain, card_json, history_json) VALUES ('${P1}', 'other.org', NULL, 'x')`,
+      `INSERT INTO domains (project_id, domain, card_json, history_json) VALUES ('${P1}', 'example.org', NULL, 'x')`,
     );
     const { store } = await s.repo.loadProject(P1);
     expect(store.card("example.com")).toBeUndefined();
     expect(store.history("example.com")).toEqual(DOMAIN_HISTORY_EMPTY);
-    expect(store.history("other.org")).toEqual(DOMAIN_HISTORY_EMPTY);
+    expect(store.history("example.org")).toEqual(DOMAIN_HISTORY_EMPTY);
     expect(s.logs).toEqual([
       "Hirdman Radar: skipped the saved card or history of 2 domains that could not be read",
     ]);

@@ -124,7 +124,7 @@ it("domainInputTakesTheNameOutOfWhatWasPasted", () => {
   expect(domainInput("example.com:443")).toBe("example.com");
   expect(domainInput("example.com/path")).toBe("example.com");
   expect(domainInput("ftp://a.example.com")).toBe("a.example.com");
-  expect(domainInput("example.com/login?next=https://other.org/")).toBe(
+  expect(domainInput("example.com/login?next=https://example.org/")).toBe(
     "example.com",
   );
   // Browsers read a backslash as a slash, so the name before it is the host, not the one after "@".

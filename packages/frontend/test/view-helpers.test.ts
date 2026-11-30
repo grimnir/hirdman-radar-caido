@@ -143,8 +143,10 @@ describe("NameColumn", () => {
     );
     // Another domain: the drag is forgotten and the fit applies again.
     col.reset();
-    expect(col.refit(input(["x.other.org"], 1280))).toBeLessThan(fitted + 200);
-    expect(col.width).toBe(col.refit(input(["x.other.org"], 1280)));
+    expect(col.refit(input(["x.example.org"], 1280))).toBeLessThan(
+      fitted + 200,
+    );
+    expect(col.width).toBe(col.refit(input(["x.example.org"], 1280)));
   });
 });
 

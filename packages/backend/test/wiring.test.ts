@@ -1251,8 +1251,8 @@ describe("backend wiring", () => {
         [
           checked("a.example.com"),
           hostResult({
-            host: "x.other.org",
-            domain: "other.org",
+            host: "x.example.org",
+            domain: "example.org",
             status: "CHECKED",
             stealer: 1,
             checkedAt: START - 60_000,
@@ -1262,15 +1262,15 @@ describe("backend wiring", () => {
       );
     });
     const w = await started({ db });
-    w.fake.scopes.set("s1", new Set(["x.other.org"]));
+    w.fake.scopes.set("s1", new Set(["x.example.org"]));
     await w.fake.call("setScope", "s1");
     const snap = await w.fake.call("snapshot");
     expect(
       Object.fromEntries(
         snap.rows.map((r) => [r.result.host, r.marks.inScope]),
       ),
-    ).toEqual({ "a.example.com": false, "x.other.org": true });
-    expect(w.fake.scopeAsked.get("x.other.org")).toBe(1);
+    ).toEqual({ "a.example.com": false, "x.example.org": true });
+    expect(w.fake.scopeAsked.get("x.example.org")).toBe(1);
   });
 
   it("check in-scope hosts lists every in-scope host, as Burp did, and says when HTTP History was read only in part", async () => {

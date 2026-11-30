@@ -11,12 +11,12 @@ describe("menu model", () => {
   });
 
   it("severalHostsMergeParents", () => {
-    const m = menuModel(["a.example.com", "b.example.com", "x.other.org"]);
-    expect(m.findDomains).toEqual(["example.com", "other.org"]);
+    const m = menuModel(["a.example.com", "b.example.com", "x.example.org"]);
+    expect(m.findDomains).toEqual(["example.com", "example.org"]);
     expect(m.checkHosts).toEqual([
       "a.example.com",
       "b.example.com",
-      "x.other.org",
+      "x.example.org",
     ]);
     expect(m.checkLabel).toBe("Check 3 selected hosts for leaks");
   });

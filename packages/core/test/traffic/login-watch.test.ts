@@ -45,7 +45,7 @@ describe("LoginWatch", () => {
       path: "/",
       status: 302,
       contentType: "text/html",
-      headers: { Location: "https://okta.com.evil.org/x" },
+      headers: { Location: "https://okta.com.evil.example.org/x" },
     });
     watch.seen(b.response);
     expect(login(store, "b.example.com")).toBeUndefined();

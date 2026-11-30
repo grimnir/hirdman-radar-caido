@@ -70,11 +70,6 @@ interface StartOptions {
 }
 
 /**
- * The RadarApi the page calls, which always acts on the current Caido project, over the plugin's parts (RadarPlugin)
- * and what the page is sent (PageView). Registered with Caido's RPC before anything is loaded: each call waits for the
- * start.
- */
-/**
  * An optional text argument as the page meant it. Caido carries the arguments as JSON, where an undefined one arrives
  * as null: anything that is not a string means "not given".
  */
@@ -82,6 +77,11 @@ function optionalText(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
+/**
+ * The RadarApi the page calls, which always acts on the current Caido project, over the plugin's parts (RadarPlugin)
+ * and what the page is sent (PageView). Registered with Caido's RPC before anything is loaded: each call waits for the
+ * start.
+ */
 export class RadarService implements RadarApi {
   /** Resolves once the database, the settings and the current project are loaded; never rejects. */
   readonly started: Promise<void>;

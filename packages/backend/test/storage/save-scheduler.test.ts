@@ -254,7 +254,7 @@ describe("save scheduler", () => {
     const { calls } = spy(s.repo);
     const saves = new SaveScheduler(s.repo, s.clock);
     const [a, b] = rows(2);
-    const [x] = rows(1, "other.org");
+    const [x] = rows(1, "example.org");
     saves.rowsChanged(P1, [a!], []);
     saves.rowsChanged(P1, [b!], []);
     saves.rowsChanged(P2, [x!], []);
@@ -385,7 +385,7 @@ describe("save scheduler", () => {
     const saves = new SaveScheduler(s.repo, s.clock);
     const live = new ResultStore();
     const a = apply(live, "example.com", plainCheck("a.example.com"));
-    const x = apply(live, "other.org", plainCheck("x.other.org"));
+    const x = apply(live, "example.org", plainCheck("x.example.org"));
     saves.rowsChanged(P1, [a, x], []);
     await s.clock.advance(SAVE_DELAY_MS);
     await idle();
@@ -439,7 +439,7 @@ describe("save scheduler", () => {
       P1,
       [
         apply(store, "example.com", plainCheck("a.example.com", 9)),
-        apply(store, "new.net", plainCheck("a.new.net")),
+        apply(store, "new.example.org", plainCheck("a.new.example.org")),
       ],
       [],
     );
@@ -456,7 +456,7 @@ describe("save scheduler", () => {
       triage("DONE", "by hand"),
     );
     expect(saved.host("a.example.com")?.work).toBe(1);
-    expect(saved.host("a.new.net")).toBeUndefined();
+    expect(saved.host("a.new.example.org")).toBeUndefined();
     // Rows of the new store save as usual.
     const recheck = apply(
       good.store,
@@ -478,7 +478,7 @@ describe("save scheduler", () => {
     gate.wait = new Promise<void>((resolve) => (open = resolve));
     saves.rowsChanged(
       P1,
-      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [apply(store, "new.example.org", plainCheck("a.new.example.org"))],
       [],
     );
     const writing = saves.flush(P1);
@@ -488,7 +488,7 @@ describe("save scheduler", () => {
     open();
     await writing;
     expect(
-      (await reopen(s).loadProject(P1)).store.host("a.new.net"),
+      (await reopen(s).loadProject(P1)).store.host("a.new.example.org"),
     ).toBeUndefined();
     expect(saves.savingFails(P1)).toBe(false);
   });
@@ -506,7 +506,7 @@ describe("save scheduler", () => {
     // A batch of new hosts only is written, but the held host's change is still lost.
     saves.rowsChanged(
       P1,
-      [apply(store, "new.net", plainCheck("a.new.net"))],
+      [apply(store, "new.example.org", plainCheck("a.new.example.org"))],
       [],
     );
     await saves.flush();
@@ -525,7 +525,7 @@ describe("save scheduler", () => {
     expect(saves.savingFails(P1), "the hold is lifted").toBe(false);
     saves.rowsChanged(
       P1,
-      [apply(good.store, "other.org", plainCheck("x.other.org"))],
+      [apply(good.store, "example.org", plainCheck("x.example.org"))],
       [],
     );
     await saves.flush();
@@ -538,7 +538,7 @@ describe("save scheduler", () => {
     spy(s.repo);
     const saves = new SaveScheduler(s.repo, s.clock);
     const [a] = rows(1);
-    const [x] = rows(1, "other.org");
+    const [x] = rows(1, "example.org");
     s.db.failWhen = (sql) =>
       sql.includes(`'${P1}'`) ? new Error("disk full") : undefined;
     saves.rowsChanged(P1, [a!], []);

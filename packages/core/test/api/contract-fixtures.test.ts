@@ -8,7 +8,7 @@ import { extract, sha256 } from "../support/contract-fixtures";
 const DOC = `# Title
 ## \`GET /api/v1/meta\`
 \`\`\`json
-{"contact": "someone@corp.example", "notes": ["write to a@b.org"]}
+{"contact": "someone@corp.example", "notes": ["write to a@example.org"]}
 \`\`\`
 Text.
 \`\`\`bash

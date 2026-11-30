@@ -431,8 +431,8 @@ describe("login page detection", () => {
 
   it2("lookAlikeProviderHostsAreNotFederated", () => {
     for (const location of [
-      "https://okta.com.evil.org/x",
-      "https://acme.okta.com.evil.org/x",
+      "https://okta.com.evil.example.org/x",
+      "https://acme.okta.com.evil.example.org/x",
       "https://evil-login.microsoftonline.com.attacker.net/x",
       "https://evil-login.microsoftonline.com/x",
       "https://login.microsoftonline.com.example.org/x",

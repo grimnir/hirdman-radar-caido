@@ -295,8 +295,8 @@ describe("results import", () => {
       'host 1: host "10.0.0.1" is not a host name',
     );
     expect(
-      refusal(edited((root) => (host(root, 0).domain = "other.org"))),
-    ).toBe(`${at}host is not under its domain other.org`);
+      refusal(edited((root) => (host(root, 0).domain = "example.org"))),
+    ).toBe(`${at}host is not under its domain example.org`);
     expect(refusal(edited((root) => (host(root, 0).status = "Hacked")))).toBe(
       `${at}unknown status "Hacked"`,
     );
@@ -688,10 +688,10 @@ describe("results import", () => {
       refusal(
         edited((root) => {
           root.schema = 3;
-          host(root, 0).domain = "other.org";
+          host(root, 0).domain = "example.org";
         }),
       ),
-    ).toBe(`${at}host is not under its domain other.org`);
+    ).toBe(`${at}host is not under its domain example.org`);
     expect(
       refusal(
         edited((root) => {

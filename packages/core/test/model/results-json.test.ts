@@ -45,7 +45,7 @@ function sample(): ResultStore {
   );
   s.apply("example.com", check("a.example.com", undefined, 0), T2);
   s.found("example.com", ["blog.example.com"]);
-  s.apply("other.org", check("x.other.org", true, 0), T2);
+  s.apply("example.org", check("x.example.org", true, 0), T2);
   s.apply(
     "example.com",
     makeCheck({
@@ -239,10 +239,10 @@ describe("results json", () => {
   });
 
   it("writesFormat3WithAHeaderForTheDomain", () => {
-    const json = write(sample().domain("other.org"));
+    const json = write(sample().domain("example.org"));
     expect(
       json.startsWith(
-        '{"v":3,"header":{},"texts":[],"hosts":[{"host":"x.other.org"',
+        '{"v":3,"header":{},"texts":[],"hosts":[{"host":"x.example.org"',
       ),
       json,
     ).toBe(true);
@@ -257,22 +257,22 @@ describe("results json", () => {
       historyEntry(AT2, 6, 3, 1, 9, 2, 2, 31),
     );
     const json = rowsToJson(
-      sample().domain("other.org"),
+      sample().domain("example.org"),
       NO_CARDS,
-      new Map([["other.org", h]]),
+      new Map([["example.org", h]]),
     );
     expect(json).toContain(
       '"history":[{"at":"2026-08-01T10:00:00Z","hosts":5,"leaks":2,"high":1,"stealer":4,' +
         '"work":1,"personal":2,"db_records":30}',
     );
     const { store } = load(json);
-    expect(store.history("other.org")).toEqual(h);
-    expect(store.card("other.org")).toBeUndefined();
+    expect(store.history("example.org")).toEqual(h);
+    expect(store.card("example.org")).toBeUndefined();
   });
 
   it("aBlockWithoutAHistoryLoadsWithoutOne", () => {
-    const json = write(sample().domain("other.org"));
-    expect(load(json).store.history("other.org").entries).toEqual([]);
+    const json = write(sample().domain("example.org"));
+    expect(load(json).store.history("example.org").entries).toEqual([]);
   });
 
   it("anEntryThatIsNoCheckIsSkippedAndOnlyTheLastTwentyLoad", () => {
@@ -361,7 +361,7 @@ describe("results json", () => {
         {"host":"a.example.com","domain":"example.com"},
         {"host":"b.example.com","domain":"example.com","status":{"name":"CLEAN"}},
         {"host":"<b>","domain":"example.com","status":"QUEUED"},
-        {"host":"x.other.org","domain":"example.com","status":"QUEUED"},
+        {"host":"x.example.org","domain":"example.com","status":"QUEUED"},
         {"host":"ok.example.com","domain":"example.com","status":"QUEUED"}
       ]}
     `;
@@ -374,8 +374,8 @@ describe("results json", () => {
 
   it("writesTheGivenRowsOnly", () => {
     const s = sample();
-    const { store: back } = load(write(s.domain("other.org")));
-    expect(back.all()).toEqual(s.domain("other.org"));
+    const { store: back } = load(write(s.domain("example.org")));
+    expect(back.all()).toEqual(s.domain("example.org"));
   });
 
   it("oddVersionNumbersAreUnreadable", () => {
@@ -514,8 +514,8 @@ describe("results json", () => {
     const hour = new Date(NOW + 3_600_000);
     const json = `
       {"v":1,"hosts":[
-        {"host":"x.other.org","domain":"example.com","status":"CLEAN"},
-        {"host":"example.com.evil.org","domain":"example.com","status":"CLEAN"},
+        {"host":"x.example.org","domain":"example.com","status":"CLEAN"},
+        {"host":"example.com.evil.example.org","domain":"example.com","status":"CLEAN"},
         {"host":"a.example.com","domain":"example.com","status":"CLEAN","checked_at":"2999-01-01T00:00:00Z"},
         {"host":"b.example.com","domain":"example.com","status":"CLEAN","checked_at":"2020-01-01T00:00:00Z"},
         {"host":"example.com","domain":"example.com","status":"CLEAN","checked_at":"${hour.toISOString()}"},
@@ -601,9 +601,9 @@ describe("results json", () => {
     ];
     for (const cut of cuts) {
       const s = new ResultStore();
-      s.found("other.org", ["a.other.org"]);
+      s.found("example.org", ["a.example.org"]);
       const errors = loadInto(s, cut);
-      expect(hostsOf(s), cut).toEqual(["a.other.org"]);
+      expect(hostsOf(s), cut).toEqual(["a.example.org"]);
       expect(errors, cut).toEqual([UNREADABLE]);
     }
   });

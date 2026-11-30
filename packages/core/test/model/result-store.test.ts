@@ -137,15 +137,15 @@ describe("result store", () => {
     const heard: ReadonlySet<string>[] = [];
     s.addDomainListener((d) => heard.push(d));
     s.found("example.com", ["a.example.com"]);
-    s.apply("other.org", hostCheck("x.other.org", true, 0), T1);
+    s.apply("example.org", hostCheck("x.example.org", true, 0), T1);
     s.noteLogin("a.example.com", FORM);
-    s.remove(["a.example.com", "x.other.org"]);
+    s.remove(["a.example.com", "x.example.org"]);
     s.remove(["gone.example.com"]);
     expect(heard).toEqual([
       new Set(["example.com"]),
-      new Set(["other.org"]),
+      new Set(["example.org"]),
       new Set(["example.com"]),
-      new Set(["example.com", "other.org"]),
+      new Set(["example.com", "example.org"]),
     ]);
   });
 
@@ -264,13 +264,13 @@ describe("result store", () => {
       hostCheck("vpn.example.com", true, 12, finding("stealer_logs", "high")),
       T1,
     );
-    s.apply("other.org", hostCheck("vpn.example.com", true, 0), T2);
+    s.apply("example.org", hostCheck("vpn.example.com", true, 0), T2);
     expect(s.domains()).toEqual(["example.com"]);
     const rows = s.domain("example.com");
     expect(rows).toHaveLength(1);
     expect(rows[0]!.status).toBe("CLEAN");
     expect(rows[0]!.checkedAt).toBe(T2);
-    expect(s.domain("other.org")).toEqual([]);
+    expect(s.domain("example.org")).toEqual([]);
   });
 
   it("foundDoesNotDowngradeChecked", () => {
@@ -400,7 +400,7 @@ describe("result store", () => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
       return Math.floor(seed / 65_536) % n;
     };
-    const domains = ["a.com", "b.org", "c.net"];
+    const domains = ["a.example.org", "b.example.org", "c.example.org"];
     for (let step = 0; step < 2000; step++) {
       const d = domains[next(3)]!;
       const h = `h${next(40)}.${d}`;
@@ -452,10 +452,10 @@ describe("result store", () => {
     const saved = new ResultStore();
     saved.apply("example.com", hostCheck("a.example.com", true, 1), T1);
     saved.found("example.com", ["b.example.com"]);
-    saved.found("other.org", ["moved.other.org"]);
+    saved.found("example.org", ["moved.example.org"]);
     const s = new ResultStore();
     s.apply("example.com", hostCheck("a.example.com", true, 7), T2);
-    s.found("example.com", ["moved.other.org"]);
+    s.found("example.com", ["moved.example.org"]);
     let changes = 0;
     const domains: ReadonlySet<string>[] = [];
     let checks = 0;
@@ -468,11 +468,11 @@ describe("result store", () => {
       7,
     );
     expect(s.host("b.example.com")).toBeDefined();
-    expect(s.host("moved.other.org")!.domain).toBe("example.com");
+    expect(s.host("moved.example.org")!.domain).toBe("example.com");
     expect(changes, "the table hears once").toBe(1);
     expect(checks, "nothing was checked or found").toBe(0);
-    // other.org's saved block still holds the host the store now keeps under example.com: it is saved again.
-    expect(domains).toEqual([new Set(["other.org"])]);
+    // example.org's saved block still holds the host the store now keeps under example.com: it is saved again.
+    expect(domains).toEqual([new Set(["example.org"])]);
   });
 
   it("restoreStopsAtTheRowLimit", () => {
@@ -483,7 +483,7 @@ describe("result store", () => {
       "c.example.com",
     ]);
     const s = new ResultStore();
-    s.found("other.org", ["x.other.org"]);
+    s.found("example.org", ["x.example.org"]);
     s.restore(saved.all(), 3);
     expect(s.all()).toHaveLength(3);
   });
