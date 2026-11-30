@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "marked": "15.0.12",
     "micromark": "4.0.3",
     "micromark-extension-gfm": "3.0.0"
   }

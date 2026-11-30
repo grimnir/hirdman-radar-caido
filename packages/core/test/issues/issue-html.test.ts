@@ -101,7 +101,7 @@ it("linksGoOnlyToKnownReferenceSitesAndTheServer", () => {
 });
 
 const ALPHABET =
-  "<>/\"'&;#abcdefghijklmnopqrstuvwxyz0123456789 \n\u0000‮⁦[]()!`*_-~|@:.";
+  "<>/\"'&;#abcdefghijklmnopqrstuvwxyz0123456789 \n\u0000\u202E\u2066[]()!`*_-~|@:.";
 const TOKENS = [
   "<p>",
   "</p>",
@@ -184,7 +184,7 @@ it("theCheckerCatchesBadOutput", () => {
     "[a](http://x.example/)",
     "&copy;",
     "&#x202E;",
-    "a‮b",
+    "a\u202Eb",
     "a\u0000",
     "a`b",
     "a\uD800b",
@@ -221,7 +221,7 @@ describe("escapeMarkdown", () => {
   });
 
   it("dropsControlFormatAndLoneSurrogateCharacters", () => {
-    expect(escapeMarkdown("a\u0000b‮c\uD800d\r\ne")).toBe("abcd\ne");
+    expect(escapeMarkdown("a\u0000b\u202Ec\uD800d\r\ne")).toBe("abcd\ne");
   });
 
   it("keepsAnOpenParenAfterABracketFromMakingALinkAcrossChunks", () => {

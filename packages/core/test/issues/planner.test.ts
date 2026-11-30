@@ -636,7 +636,7 @@ it("controlAndBidiCharsAreDroppedAndLengthCapped", () => {
     );
     return at(plan(r), 0).description;
   };
-  expect(detail("a\u0000b\n‮cd\u0007")).toContain("\n\nab\ncd\n\n");
+  expect(detail("a\u0000b\n\u202Ecd\u0007")).toContain("\n\nab\ncd\n\n");
   expect(detail(undefined)).toBe(`${HIGH}\n\n${CHECKED}`);
 });
 

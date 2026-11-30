@@ -310,14 +310,18 @@ function cap(c: Converted, max: number): string {
     0,
     ...c.spans.map(([, to]) => to).filter((to) => to <= cut),
   );
-  let t = c.text.slice(0, cut).replace(/\s+$/, "");
-  t = t.replace(/&[#A-Za-z0-9]*$/, "");
-  const slashes = /\\+$/.exec(t);
-  if (slashes !== null && slashes[0].length % 2 === 1) t = t.slice(0, -1);
-  if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
-  // A stem such as "www" or "https:" would be an address once the dots follow; the cut leaves it out.
-  const stem = /\S*(?:www|:|@)\S*$/i.exec(t.slice(after));
-  if (stem !== null) t = t.slice(0, after + stem.index);
+  let t = c.text.slice(0, cut);
+  // Each trim can uncover another fragment, so repeat until nothing changes.
+  for (let before = ""; before !== t;) {
+    before = t;
+    t = t.replace(/\s+$/, "").replace(/&[#A-Za-z0-9]*$/, "");
+    const slashes = /\\+$/.exec(t);
+    if (slashes !== null && slashes[0].length % 2 === 1) t = t.slice(0, -1);
+    if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
+    // A stem such as "www" or "https:" would be an address once the dots follow; the cut leaves it out.
+    const stem = /\S*(?:www|:|@)\S*$/i.exec(t.slice(after));
+    if (stem !== null) t = t.slice(0, after + stem.index);
+  }
   return `${t.replace(/\s+$/, "")}...`;
 }
 

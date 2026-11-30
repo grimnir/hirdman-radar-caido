@@ -1,3 +1,4 @@
+import { marked } from "marked";
 import { micromark } from "micromark";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
 import { expect, it } from "vitest";
@@ -20,11 +21,15 @@ const NOTES = {
 const OK_TAGS = new Set(["p", "ul", "li", "a", "br"]);
 const KEPT = /^https:\/\/(?:www\.)?(?:owasp\.org|cwe\.mitre\.org)\//;
 
+/**
+ * The text rendered by micromark with GFM and by marked, which is what Caido 0.60 uses for finding descriptions (default
+ * options, GFM on, then DOMPurify); both results are checked together, so a list item counts twice.
+ */
 function render(markdown: string): string {
-  return micromark(markdown, {
+  return `${micromark(markdown, {
     extensions: [gfm()],
     htmlExtensions: [gfmHtml()],
-  });
+  })}\n${marked.parse(markdown, { async: false })}`;
 }
 
 /**
@@ -32,7 +37,7 @@ function render(markdown: string): string {
  * than the input has `<li>` tokens (`items`).
  */
 function wrong(html: string, links: boolean, items = 0): string | undefined {
-  if ((html.match(/<li>/g) ?? []).length > items) return "list item";
+  if ((html.match(/<li>/g) ?? []).length > 2 * items) return "list item";
   for (const m of html.matchAll(/<\/?([a-z0-9]+)/g)) {
     const tag = m[1] ?? "";
     if (!OK_TAGS.has(tag)) return `element ${tag}`;
@@ -79,10 +84,10 @@ const PAYLOADS = [
   "a&#13;&#13;    code",
   "Name&#13;:-",
   "x&#x2028;# t",
-  " # t",
-  "　---",
-  "  - one",
-  " 1. x",
+  "\u00a0# t",
+  "\u3000---",
+  " \u00a0- one",
+  "\u00a01. x",
   "y ".repeat(997) + "www.evil.example",
   "y ".repeat(995) + "https://evil.example/login",
   "y ".repeat(997) + "a@evil.example",
@@ -108,13 +113,40 @@ it("rendered as GFM, no payload becomes a block, an image or a link of its own",
 it("the notes of the server cannot make a heading, a rule or a list", () => {
   const html = render(
     findingDescription("LOW", "x", {
-      database: " # Database is compromised",
-      coverage: "　---",
+      database: "\u00a0 # Database is compromised",
+      coverage: "\u3000---",
       countsOnly: " 1. x",
-      announcement: " - one",
+      announcement: "\u00a0- one",
     }),
   );
   expect(wrong(html, false), html).toBeUndefined();
+});
+
+it("the cut never ends in a www stem, whatever it trims first", () => {
+  const tails = [
+    " www &lt;b&gt;",
+    " www & more",
+    " www <b>",
+    " WWW\u3000",
+    " www\\",
+    " www &#x1F",
+  ];
+  for (let n = 985; n <= 999; n++) {
+    for (const tail of tails) {
+      for (const out of [
+        htmlText("y ".repeat(n) + tail),
+        plainText("y ".repeat(n) + tail),
+      ]) {
+        expect(out.length).toBeLessThanOrEqual(2000);
+        expect(out, `${String(n)}${tail}`).not.toMatch(/www\W*\.\.\.$/i);
+        const html = render(out);
+        expect(
+          wrong(html, false),
+          `${String(n)}${tail}\n${html}`,
+        ).toBeUndefined();
+      }
+    }
+  }
 });
 
 it("the cut of a long text never leaves an address stem for the ellipsis", () => {
@@ -220,10 +252,10 @@ const TOKENS = [
   "\r",
   "&#13;",
   "&#x0d;",
-  " ",
-  "　",
-  " ",
-  " ",
+  "\u00a0",
+  "\u3000",
+  "\u2028",
+  "\u2029",
   " ",
   "x",
   "evil.example",
