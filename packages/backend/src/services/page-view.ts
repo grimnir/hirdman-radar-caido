@@ -99,6 +99,8 @@ export class PageView {
           state: j.state,
           status: j.status,
           automatic: j.automatic,
+          ...(j.domain === undefined ? {} : { domain: j.domain }),
+          silentSources: j.silentSources,
         })),
       otherProjectJobs: all.filter(
         (j) => j.projectId !== id && !jobStateFinished(j.state),

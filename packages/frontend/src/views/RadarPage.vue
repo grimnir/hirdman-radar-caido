@@ -1,14 +1,22 @@
 <script setup lang="ts">
+import type { RowView } from "core";
 import Button from "primevue/button";
+import { ref } from "vue";
 
+import DetailsPane from "@/components/DetailsPane.vue";
 import FooterLine from "@/components/FooterLine.vue";
 import NoticePanel from "@/components/NoticePanel.vue";
+import ResultsTable from "@/components/ResultsTable.vue";
 import type { Radar } from "@/state/radar-state";
 import { LOADING } from "@/texts";
 import SettingsPage from "@/views/SettingsPage.vue";
 
 const { radar } = defineProps<{ radar: Radar }>();
 const s = radar.state;
+
+const selection = ref<RowView[]>([]);
+const table = ref<InstanceType<typeof ResultsTable>>();
+const details = ref<InstanceType<typeof DetailsPane>>();
 </script>
 
 <template>
@@ -29,8 +37,24 @@ const s = radar.state;
     </div>
     <div v-else data-results class="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <NoticePanel v-if="!s.noticeSeen" :radar="radar" />
-      <!-- The toolbar, the jobs strip and the results table come here (Tasks 23 and 24). -->
+      <!-- The toolbar and the jobs strip come here (Task 24). -->
       <p v-if="!s.loaded">{{ LOADING }}</p>
+      <template v-else>
+        <ResultsTable
+          ref="table"
+          v-model:selection="selection"
+          :radar="radar"
+          class="flex-[3]"
+          @details="details?.focus()"
+        />
+        <DetailsPane
+          ref="details"
+          :radar="radar"
+          :rows="selection"
+          class="min-h-0 flex-[2]"
+          @table="table?.focus()"
+        />
+      </template>
     </div>
     <FooterLine :radar="radar" class="border-t border-surface-700" />
   </div>

@@ -47,8 +47,9 @@ const saveLowest = (v: Risk): void => {
 };
 
 const saveUrl = (e: Event): void => {
-  const v = (e.target as HTMLInputElement).value;
-  if (v !== s.options.serverUrl) save({ serverUrl: v });
+  // Always sent, even when it equals the shown value: after a refused save the shown value is the one that failed,
+  // and the backend saves a setting given again.
+  save({ serverUrl: (e.target as HTMLInputElement).value });
 };
 
 // A new key draws the attempts field again from the saved count.
@@ -60,7 +61,8 @@ const saveAttempts = (v: unknown): void => {
     attemptsKey.value++;
     return;
   }
-  if (v !== s.options.attempts) save({ attempts: v });
+  // Sent even when it equals the shown count: see saveUrl.
+  save({ attempts: v });
 };
 </script>
 

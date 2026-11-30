@@ -1,4 +1,10 @@
-import { DEFAULT_OPTIONS, type Options, rowView, type RowView } from "core";
+import {
+  DEFAULT_OPTIONS,
+  type Options,
+  rowView,
+  type RowView,
+  type ShowFilter,
+} from "core";
 import type {
   DomainDto,
   JobsDto,
@@ -48,6 +54,15 @@ interface RadarState {
   /** "Got it" was pressed on the first-run notice; true until the backend said otherwise. */
   noticeSeen: boolean;
   view: PageView;
+  /** The domain whose hosts the table shows; undefined is "All domains", the overview of every domain. */
+  domain: string | undefined;
+  /** The results table's Show chooser and search text; a link of the done line sets them. */
+  show: ShowFilter;
+  search: string;
+  /** The Rescan box of the toolbar; the done line's "find again with Rescan" ticks it. */
+  rescan: boolean;
+  /** The question asked before more than a few hosts are sent, until it is answered. */
+  ask: { question: string; run: () => void } | undefined;
 }
 
 /** The page's state and what the page asks the backend to change. */
@@ -64,6 +79,12 @@ export interface Radar {
   checkServer(): Promise<void>;
   /** "Got it" on the first-run notice: hidden at once, and for good once the backend saved it. */
   dismissNotice(): Promise<void>;
+  /** Runs a backend call the user asked for; a refusal is told in a toast, and false is answered then. */
+  attempt(what: string, call: () => Promise<unknown>): Promise<boolean>;
+  /** Asks before more than a few hosts are sent; `run` goes ahead only on Send. Cancel is the default. */
+  confirm(question: string, run: () => void): void;
+  /** Send (true) or Cancel (false) on the question shown. */
+  answer(yes: boolean): void;
   /** Shows the settings on the plugin page, from anywhere in Caido. */
   openSettings(): void;
   /** Stops listening to the backend and to Caido. */
@@ -97,6 +118,11 @@ export function useRadarState(
     loaded: false,
     noticeSeen: true,
     view: "results",
+    domain: undefined,
+    show: "ALL",
+    search: "",
+    rescan: false,
+    ask: undefined,
   });
   // Only the newest snapshot is shown; an older one that answers late is dropped.
   let asked = 0;
@@ -115,6 +141,12 @@ export function useRadarState(
     state.project = { ...NO_PROJECT, projectId };
     state.private = false;
     state.loaded = false;
+    // The shown domain, filter and search belong to the project they were chosen in.
+    state.domain = undefined;
+    state.show = "ALL";
+    state.search = "";
+    state.rescan = false;
+    state.ask = undefined;
   };
 
   // Answers and events come in the order the backend sent them (spike section 6), so a snapshot is never older than an
@@ -241,6 +273,26 @@ export function useRadarState(
           { variant: "error" },
         );
       }
+    },
+    async attempt(
+      what: string,
+      call: () => Promise<unknown>,
+    ): Promise<boolean> {
+      try {
+        await call();
+        return true;
+      } catch (e) {
+        sdk.window.showToast(`${what}: ${messageOf(e)}`, { variant: "error" });
+        return false;
+      }
+    },
+    confirm(question: string, run: () => void): void {
+      state.ask = { question, run };
+    },
+    answer(yes: boolean): void {
+      const a = state.ask;
+      state.ask = undefined;
+      if (yes) a?.run();
     },
     openSettings(): void {
       state.view = "settings";

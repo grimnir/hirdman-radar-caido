@@ -4,6 +4,12 @@ import { hasLeaks, type HostResult } from "../model/host-result";
 
 import type { ViewLink } from "./view-link";
 
+/** What the done line reads of a job; a Job has all of it, and so does the page's copy of one. */
+export type DoneJob = Pick<
+  Job,
+  "id" | "kind" | "state" | "domain" | "status" | "silentSources"
+>;
+
 /** "Check the most important", or with the count when more than one host. */
 export function importantText(n: number): string {
   return n <= 1 ? "Check the most important" : `Check the ${n} most important`;
@@ -46,7 +52,7 @@ export class DoneLine {
    * how many of this many hosts one check may send now (0 while the limits are not known).
    */
   show(
-    jobs: readonly Job[],
+    jobs: readonly DoneJob[],
     rows: (domain: string) => readonly HostResult[],
     allowed: (hosts: number) => number = () => 0,
   ): void {

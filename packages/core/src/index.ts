@@ -347,7 +347,12 @@ export {
   suggestsFullCheck,
 } from "./view/host-view";
 export { cardLine } from "./view/card-line";
-export { DoneLine, doneLineText, importantText } from "./view/done-line";
+export {
+  DoneLine,
+  type DoneJob,
+  doneLineText,
+  importantText,
+} from "./view/done-line";
 export {
   DETAILS_NONE,
   DETAILS_TAB,

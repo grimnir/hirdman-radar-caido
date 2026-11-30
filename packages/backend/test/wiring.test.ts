@@ -357,6 +357,12 @@ describe("backend wiring", () => {
       "vpn.example.com",
     ]);
     expect(inA.jobs.jobs).toHaveLength(1);
+    // The done line names the domain and counts the sources that did not answer.
+    expect(inA.jobs.jobs[0]).toMatchObject({
+      kind: "FIND_AND_CHECK",
+      domain: "example.com",
+      silentSources: 0,
+    });
     expect(inA.jobs.otherProjectJobs).toBe(0);
 
     // Private in A, the job's own project, stops it before its next request; not even a delete goes out.

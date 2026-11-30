@@ -157,6 +157,8 @@ describe("FooterLine, RadarTabTest", () => {
     expect(w.find("label[for=hr-private]").text()).toBe(
       "Private project: send nothing to the radar server",
     );
+    // not ported: html.disable on the Private box, its help and the version label (Swing renders HTML in labels; the
+    // page binds text, never markup: no-v-html.test.ts).
     expect(w.find("[data-private-help]").text()).toBe("(?)");
     const tip =
       "For engagements where host names must not leave Caido. While ticked, this project sends nothing to " +
@@ -184,18 +186,27 @@ describe("FooterLine, RadarTabTest", () => {
     const fake = new FakeSdk();
     let off = false;
     fake.handlers.snapshot = () =>
-      snapshot({ project: project({ private: off }) });
+      snapshot({
+        project: project({ private: off }),
+        meta: meta(off ? OFF_FOR_PROJECT : LIMITS),
+      });
     const { w } = await footer(fake);
     const box = () => w.find<HTMLInputElement>("#hr-private").element;
     // Another part of Caido ticks it (Task 26's command): the backend tells the page.
     off = true;
     fake.emit("radar:project", project({ private: true }));
+    fake.emit("radar:meta", meta(OFF_FOR_PROJECT));
     await settle();
     expect(box().checked).toBe(true);
+    expect(w.find("[data-server-line]").text()).toBe(OFF_FOR_PROJECT.text);
     off = false;
     fake.emit("radar:project", project({ private: false }));
+    fake.emit("radar:meta", meta(LIMITS));
     await settle();
     expect(box().checked).toBe(false);
+    // not ported: "unticked, the server is asked again" (asked + 1): the backend asks /meta, not the page, and its
+    // wiring tests count the calls; the page here sends no checkServer.
+    expect(fake.calls.map((c) => c.method)).not.toContain("checkServer");
   });
 
   it("thePrivateTipNamesTheServerOfTheServerUrl", async () => {
@@ -232,6 +243,10 @@ describe("FooterLine, RadarTabTest", () => {
     const link = w.find("a");
     expect(link.text()).toBe("hirdman.pro");
     expect(link.element.parentElement).toBe(version.element.parentElement);
+    // The Open settings link sits beside the version label too (footerSettings, RadarTabTest).
+    expect(w.find("[data-open-settings]").element.parentElement).toBe(
+      version.element.parentElement,
+    );
     // not ported: the smaller font of the version label: a Swing font size.
   });
 

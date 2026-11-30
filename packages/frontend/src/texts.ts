@@ -8,9 +8,9 @@ import type { ProjectDto } from "shared";
  * - SETTINGS_TIP: Caido has no settings window; the link opens the settings on the plugin page.
  * - VERSION_TIP: Burp's "Right-click to copy diagnostics for a problem report." comes back with that right-click.
  *
- * not ported: Burp's "TLS verification is off" warning beside the server line (ServerStatus.java:41, 90-94). Caido's
- * `directTls` is off by default, and off means the request goes through Caido and its certificate handling, so the
- * warning would show for every default install and say nothing true.
+ * not ported: Burp's "TLS verification is off" warning beside the server line (ServerStatus.java:41, 90-94). In Caido the
+ * default send path has no certificate check, which is the owner's chosen default (design decision 4), so a permanent
+ * warning on every default install would carry no signal.
  */
 
 const LOGS = "Details are in Caido's plugin logs.";
@@ -93,3 +93,140 @@ export function projectNotes(p: ProjectDto): ProjectNote[] {
   }
   return notes;
 }
+
+/*
+ * The results table and the panels around it: Burp's RadarTab, DetailsPane and LoginViewer texts with the replacement
+ * table. These differ from Burp on purpose, or have no Burp source:
+ * - EMPTY: Caido's entry points are its request menus, not Burp's "Target, Proxy, Repeater or Logger".
+ * - the login page texts name Caido's stored requests, not Burp's site map and proxy history.
+ * - SEARCH_TIP names the shortcut by platform: "Cmd+F" or "Ctrl+F".
+ */
+
+/** The label before the Show chooser. */
+export const SHOW_LABEL = "Show";
+
+/** The label before the search box. */
+export const SEARCH_LABEL = "Search";
+
+/** The search box's placeholder. */
+export const SEARCH_PLACEHOLDER = "host or host:vpn stealer>0";
+
+/** The "Show all" button of the empty state, which clears the filter and the search. */
+export const SHOW_ALL = "Show all";
+
+/** The search box's tip: its words, and the key that jumps to it. */
+export function searchTip(mac: boolean): string {
+  return (
+    "Part of a host name, or words that must all match: host:vpn stealer>0 work>=10 scope:in scope:out login:any " +
+    "status:failed type:remote breach>=2025. Compare with > >= < <= =. Stealer and work need a checked host; " +
+    "breach is the year of the latest breach. Case does not matter. Works together with Show. " +
+    `${mac ? "Cmd" : "Ctrl"}+F jumps here.`
+  );
+}
+
+/** Nothing in the table yet. */
+export const EMPTY =
+  "No results yet. Enter a domain above, or right-click a request in Caido and choose Plugins > Hirdman Radar.";
+
+/** No domain is shown and a job is on its way. */
+export const WORKING = "Results appear here as hosts are checked.";
+
+/** What the table says in place of the rows: why there are none, or undefined while there are some. */
+export function emptyText(
+  domain: string | undefined,
+  filterLabel: string,
+  filterIsAll: boolean,
+  shown: number,
+  total: number,
+  anyStored: boolean,
+  working: boolean,
+  search: string,
+): string | undefined {
+  if (shown > 0) return undefined;
+  if (total > 0) {
+    const what =
+      search === ""
+        ? `"${filterLabel}"`
+        : filterIsAll
+          ? "the search"
+          : `"${filterLabel}" and the search`;
+    return `No hosts match ${what}. ${total === 1 ? "1 host" : `${total} hosts`} in total.`;
+  }
+  if (working) {
+    return domain === undefined
+      ? WORKING
+      : `Results for ${domain} appear here as hosts are checked.`;
+  }
+  return anyStored && domain !== undefined
+    ? `No results for ${domain}.`
+    : EMPTY;
+}
+
+/** Above the table when leaks of hosts out of Caido's scope get no findings. */
+export function outOfScope(n: number): string {
+  const head =
+    n === 1
+      ? "1 host with leaks is out of Caido's scope, so it gets no findings. Add it"
+      : `${n} hosts with leaks are out of Caido's scope, so they get no findings. Add them`;
+  return `${head} to scope, or tick "Include out-of-scope hosts" in Hirdman Radar > Settings.`;
+}
+
+/** Under the table: the subdomains of a scanned domain that no check has reached. */
+export function restLine(n: number, domain: string): string {
+  return `${n === 1 ? "1 subdomain" : `${n} subdomains`} of ${domain} ${n === 1 ? "is" : "are"} not checked yet.`;
+}
+
+/** The "Check them" button of the rest line. */
+export const CHECK_THEM = "Check them";
+
+/** The question before "Check them" sends more than a few hosts; `allowance` is core's limitsAllowance text. */
+export function restQuestion(
+  n: number,
+  domain: string,
+  allowance: string,
+): string {
+  return `Check ${n === 1 ? "1 subdomain" : `${n} subdomains`} of ${domain} that ${n === 1 ? "is" : "are"} not checked yet?${allowance}`;
+}
+
+/** The tip of the overview of all domains. */
+export const OVERVIEW_TIP =
+  "Double-click a domain, or press Enter, to open it.";
+
+/** The summary of the overview of all domains, as Burp's OverviewPane.summary. */
+export function overviewSummary(
+  domains: number,
+  hosts: number,
+  leaks: number,
+): string {
+  return `${domains === 1 ? "1 domain" : `${domains} domains`}, ${hosts === 1 ? "1 host" : `${hosts} hosts`}, ${leaks} with leaks`;
+}
+
+/** The details panel's hint for the Login page tab. */
+export const LOGIN_SEARCH_LABEL = "Search the response";
+
+/** What the Login page tab says instead of the page. */
+export const LOGIN_PICK = "Select a host to see its login page.";
+export const LOGIN_NONE = "No login page was seen for this host.";
+export const LOGIN_LOOKING =
+  "Looking for the login page among Caido's requests...";
+export const LOGIN_NOT_FOUND =
+  "Caido holds no stored request and response for this login page. Nothing is sent to the host; browse to the page " +
+  "through Caido, then press Look again.";
+export const LOGIN_FAILED =
+  "The login page could not be looked up. Press Look again to try once more.";
+export const LOOK_AGAIN = "Look again";
+export const LOOK_AGAIN_TIP =
+  "Forget what was found for this host and look in Caido again. Nothing is sent to the host.";
+
+/** The done line's button that closes it. */
+export const CLOSE = "Close";
+
+/** The Login page tab's response pane when the stored request has no response. */
+export const LOGIN_NO_RESPONSE = "No response is stored for this request.";
+
+/** The login page request and response panes' headings. */
+export const LOGIN_REQUEST = "Request";
+export const LOGIN_RESPONSE = "Response";
+
+/** What the response pane marks, as Burp's LoginViewer.SEARCH. */
+export const LOGIN_SEARCH = "password";

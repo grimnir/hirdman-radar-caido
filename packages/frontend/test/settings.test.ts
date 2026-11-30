@@ -8,6 +8,7 @@ import {
   SETTINGS_DESCRIPTION,
 } from "core";
 import PrimeVue from "primevue/config";
+import InputNumber from "primevue/inputnumber";
 import { describe, expect, it } from "vitest";
 import type { Component } from "vue";
 
@@ -190,6 +191,36 @@ describe("SettingsPage", () => {
     expect(w.find<HTMLInputElement>("#hr-setting-attempts").element.value).toBe(
       "5",
     );
+  });
+
+  it("a refused save can be made again with the same value", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.setOptions = () => Promise.reject(new Error("disk full"));
+    // The backend uses the typed value even though its write failed.
+    let inForce: Options = DEFAULT_OPTIONS;
+    fake.handlers.getOptions = () => inForce;
+    const radar = await radarOf(fake);
+    const w = show(SettingsPage, radar);
+    inForce = { ...DEFAULT_OPTIONS, serverUrl: "http://127.0.0.1:9000" };
+    const url = w.find<HTMLInputElement>("#hr-setting-serverUrl");
+    url.element.value = "http://127.0.0.1:9000";
+    await url.trigger("change");
+    await settle();
+    expect(radar.state.options.serverUrl).toBe("http://127.0.0.1:9000");
+    // The shown value is now the one that failed to save: leaving the field again must save it again.
+    await url.trigger("change");
+    await settle();
+    expect(fake.argsOf("setOptions")).toEqual([
+      [{ serverUrl: "http://127.0.0.1:9000" }],
+      [{ serverUrl: "http://127.0.0.1:9000" }],
+    ]);
+    // The attempts field takes the same way: the count that failed to save is sent again.
+    const attempts = w.findComponent(InputNumber);
+    attempts.vm.$emit("update:modelValue", DEFAULT_OPTIONS.attempts);
+    await settle();
+    expect(fake.argsOf("setOptions").at(-1)).toEqual([
+      { attempts: DEFAULT_OPTIONS.attempts },
+    ]);
   });
 });
 

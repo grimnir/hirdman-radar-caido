@@ -44,6 +44,10 @@ export interface JobDto {
   readonly status: string;
   /** Queued by the plugin itself (traffic, re-check). */
   readonly automatic: boolean;
+  /** The domain of a domain job; missing for a host check. The done line names it and offers its next steps. */
+  readonly domain?: string;
+  /** How many sources of a finished domain check did not answer; 0 until the run ends. */
+  readonly silentSources: number;
 }
 
 /** "radar:jobs": the jobs of the current project, and how many run for other projects. */
