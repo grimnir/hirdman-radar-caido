@@ -34,6 +34,7 @@ import type {
 } from "shared";
 
 import { projectIds } from "../caido/graphql";
+import { startTimer, type Wake, wakingSdk } from "../caido/runtime-wake";
 import type { BackendSDK } from "../types";
 
 import { registerApi } from "./api";
@@ -67,6 +68,8 @@ function capped(text: string): string {
 
 interface StartOptions {
   readonly clock: Clock;
+  /** Wakes Caido's runtime after each call into the plugin; a timer by default (see Wake). */
+  readonly wake?: Wake;
 }
 
 /**
@@ -87,7 +90,9 @@ export class RadarService implements RadarApi {
   readonly started: Promise<void>;
   private readonly p: RadarPlugin;
 
-  constructor(sdk: BackendSDK, o: StartOptions) {
+  constructor(caido: BackendSDK, o: StartOptions) {
+    // Every API method and event handler wakes Caido's runtime when it is done, or the plugin's timers stop.
+    const sdk = wakingSdk(caido, o.wake ?? startTimer);
     this.p = new RadarPlugin(sdk, o.clock);
     this.started = this.p.started;
     registerApi(sdk, this);

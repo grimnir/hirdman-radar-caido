@@ -1,4 +1,5 @@
 /* eslint-disable compat/compat -- tests run in Node */
+import type { Finding } from "caido:utils";
 import {
   exportJson,
   hostResult,
@@ -144,6 +145,8 @@ async function world(
     names?: Record<string, string>;
     /** Changes the fake before the plugin starts. */
     before?: (fake: FakeSdk) => void;
+    /** Counts the wakes of Caido's runtime instead of starting timers. */
+    wake?: () => void;
   } = {},
 ): Promise<World> {
   const fake = new FakeSdk(
@@ -154,7 +157,10 @@ async function world(
     fake.names.set(id, name);
   }
   o.before?.(fake);
-  const radar = startRadar(fake.backend(), { clock: fake.clock });
+  const radar = startRadar(fake.backend(), {
+    clock: fake.clock,
+    ...(o.wake === undefined ? {} : { wake: o.wake }),
+  });
   await radar.started;
   await settle();
   const repo = new Repo(fake.db, {
@@ -1378,6 +1384,38 @@ describe("backend wiring", () => {
       private: false,
       switchLoadFailed: false,
     });
+  });
+
+  it("every call from Caido wakes its runtime once it has settled: API calls, findings, project changes, responses", async () => {
+    // Caido's runtime stops polling the plugin's timers and database calls after a call into the plugin that
+    // ended without starting one (task 29 F4): the radar's own finding made the jobs and findings stand still.
+    let wakes = 0;
+    const w = await started({
+      wake: () => {
+        wakes++;
+      },
+    });
+    const at = (): number => wakes;
+
+    const before = at();
+    await w.fake.call("snapshot");
+    expect(at()).toBe(before + 1);
+
+    const own = {
+      getId: () => "1",
+      getReporter: () => "Hirdman Radar",
+      getRequestId: () => "1",
+    } as unknown as Finding;
+    await w.fake.findingCreated(own);
+    expect(at()).toBe(before + 2);
+
+    await w.fake.switchProject(B);
+    // The plugin and the traffic hook each hear the change.
+    expect(at()).toBe(before + 4);
+
+    deliverTo(w.fake, B, "a1.example.com");
+    await settle();
+    expect(at()).toBe(before + 5);
   });
 });
 
