@@ -816,8 +816,8 @@ export function rowFromJson(
 /** A JSON string as Gson wrote it with HTML escaping off: the line and paragraph separators are escaped too. */
 function q(s: string): string {
   return JSON.stringify(s)
-    .replaceAll(" ", "\\u2028")
-    .replaceAll(" ", "\\u2029");
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
 }
 
 /** An instant as Java's Instant.toString writes it: whole seconds have no fraction, others three digits. */

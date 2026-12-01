@@ -1230,7 +1230,7 @@ describe("repo", () => {
     const live = new ResultStore();
     const a = apply(live, "example.com", richCheck("a.example.com"));
     live.triage(["a.example.com"], () =>
-      triage("DONE", "it's 'done';\n-- not a comment Пример \u{1F600}"),
+      triage("DONE", "it's 'done';\n-- not a comment\u2028Пример \u{1F600}"),
     );
     const row = live.host("a.example.com")!;
     expect(row).not.toEqual(a);

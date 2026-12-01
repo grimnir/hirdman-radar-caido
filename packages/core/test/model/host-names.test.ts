@@ -180,11 +180,11 @@ it("domainInput encodes national names as browsers do", () => {
 });
 
 it("domainInput drops ignored characters and rejects joiners and bad xn-- labels", () => {
-  expect(domainInput("a­b.com")).toBe("ab.com");
-  expect(domainInput("a​b.com")).toBe("ab.com");
-  expect(domainInput("a️b.com")).toBe("ab.com");
-  expect(domainInput("ab‍c.de")).toBeUndefined();
-  expect(domainInput("ab‌c.de")).toBeUndefined();
+  expect(domainInput("a\u00ADb.com")).toBe("ab.com");
+  expect(domainInput("a\u200Bb.com")).toBe("ab.com");
+  expect(domainInput("a\uFE0Fb.com")).toBe("ab.com");
+  expect(domainInput("ab\u200Dc.de")).toBeUndefined();
+  expect(domainInput("ab\u200Cc.de")).toBeUndefined();
   expect(domainInput("xn--é.com")).toBeUndefined();
   // the encoded label is held to 63 characters
   expect(domainInput(`${"a".repeat(55)}é.com`)).toHaveLength(63 + 4);

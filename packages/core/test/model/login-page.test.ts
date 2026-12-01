@@ -157,7 +157,7 @@ describe("login page detection", () => {
   it2("aSegmentWithOddCharactersBecomesTheRoot", () => {
     // The path goes into findings and reports: encoded tokens and bidi controls stay out.
     expect(detect("/%41dmin/x", 200, undefined, true)?.path).toBe("/");
-    expect(detect("/reset‮/x", 200, undefined, true)?.path).toBe("/");
+    expect(detect("/reset\u202E/x", 200, undefined, true)?.path).toBe("/");
     expect(detect("/a b", 401, "Basic", false)?.path).toBe("/");
     expect(detect("/a\n", 401, "Basic", false)?.path).toBe("/");
     expect(detect("/My-App_2.0~x/login", 200, undefined, true)?.path).toBe(

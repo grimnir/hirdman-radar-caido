@@ -144,7 +144,7 @@ it("one line handles short text", () => {
   expect(oneLine("  plain ")).toBe("plain");
   expect(oneLine("a\u0000\u001b\u0085b")).toBe("a b");
   // Bidi overrides could make a server string read differently in Caido.
-  expect(oneLine("evil‮txt.exe")).toBe("evil txt.exe");
+  expect(oneLine("evil\u202Etxt.exe")).toBe("evil txt.exe");
 });
 
 it("the json readers take known fields strictly and ignore unknown ones", () => {

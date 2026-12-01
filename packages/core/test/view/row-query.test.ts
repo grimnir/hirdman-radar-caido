@@ -54,7 +54,7 @@ const FORM = {
 
 describe("row query", () => {
   it("anEmptyOrBlankQueryKeepsEveryRow", () => {
-    for (const text of [undefined, "", "   ", "\t", " ", "　 "]) {
+    for (const text of [undefined, "", "   ", "\t", " ", "\u3000 "]) {
       const q = parseQuery(text);
       expect(q.isEmpty, String(text)).toBe(true);
       expect(q.error).toBeUndefined();
@@ -202,7 +202,7 @@ describe("row query", () => {
   it("anyRunOfWhitespaceSeparatesTokens", () => {
     expect(match("  vpn   stealer>0\t\twork>=3  ", vpn)).toBe(true);
     expect(match("vpn stealer>0", vpn)).toBe(true);
-    expect(match("vpn　stealer>0 work>=3", vpn)).toBe(true);
+    expect(match("vpn\u3000stealer>0 work>=3", vpn)).toBe(true);
     expect(match("vpn\nstealer>0", vpn)).toBe(true);
     expect(match("vpn   mail", vpn)).toBe(false);
   });

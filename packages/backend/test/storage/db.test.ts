@@ -25,7 +25,7 @@ describe("db", () => {
       "; DROP TABLE hosts; --",
       '{"v":3,"note":"a \\"b\\" \'c\'"}',
       "Пример, 例子, \u{1F600}",
-      "  ",
+      "\u2028\u2029",
     ];
     for (const t of texts) {
       expect(await selectLiteral(db, sqlLiteral(t)), t).toBe(t);
