@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses Semantic Versioning.
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-11-30
 
 First release of Hirdman Radar for Caido. It is the Caido version of the Hirdman
 Radar extension for Burp Suite and starts at the Burp extension's version, 0.3.0.
