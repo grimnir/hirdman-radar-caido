@@ -42,6 +42,29 @@ export function shownCell(c: ColumnId, text: string): string {
   return Number(text).toLocaleString("en-US");
 }
 
+/** The columns whose text a fixed layout can cut; the others are as wide as their widest usual value. */
+const CUT_COLUMNS: ReadonlySet<ColumnId> = new Set([
+  "Host",
+  "Type",
+  "Change",
+  "Login page",
+  "Status",
+]);
+
+/**
+ * The tooltip of a cell. A column that can be cut shows the cell text in it (after its own tip, if it has one);
+ * the other columns keep their tip, or none.
+ */
+export function cellTitle(
+  c: ColumnId,
+  tip: string | undefined,
+  text: string,
+): string | undefined {
+  const own = tip === "" ? undefined : tip;
+  if (!CUT_COLUMNS.has(c) || text === "" || text === own) return own;
+  return own === undefined ? text : `${own}\n${text}`;
+}
+
 type SortOrder = 1 | -1;
 
 export interface SortKey {

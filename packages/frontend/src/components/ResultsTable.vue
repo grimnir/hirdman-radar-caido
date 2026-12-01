@@ -39,6 +39,7 @@ import ConfirmDialog from "./ConfirmDialog.vue";
 import { MARGIN, NameColumn } from "./name-column";
 import {
   cellLook,
+  cellTitle,
   COUNT_COLUMNS,
   FALLBACK_BACKGROUND,
   ROW_HEIGHT,
@@ -292,7 +293,19 @@ const detailsMin = computed(() =>
     ? 30
     : Math.min(60, Math.ceil((DETAILS_MIN_PX / splitHeight.value) * 100)),
 );
+// The table keeps its header, about three rows and the "not checked yet" line.
+const TABLE_MIN_PX = 170;
+const tableMin = computed(() =>
+  splitHeight.value === 0
+    ? 15
+    : Math.max(
+        15,
+        Math.min(40, Math.ceil((TABLE_MIN_PX / splitHeight.value) * 100)),
+      ),
+);
 const detailsStart = ref(30);
+// The page reports a height of 0 while it is not on screen; only a real height counts, and only the first sets the start.
+let measured = false;
 // The first measure sets the start sizes, which a Splitter reads once, so it is made again then.
 const splitKey = ref(0);
 let splitWatch: ResizeObserver | undefined;
@@ -392,9 +405,11 @@ onMounted(() => {
   document.addEventListener("keydown", onKey);
   if (typeof ResizeObserver === "function" && splitBox.value !== undefined) {
     splitWatch = new ResizeObserver(() => {
-      const first = splitHeight.value === 0;
-      splitHeight.value = splitBox.value?.clientHeight ?? 0;
-      if (first && splitHeight.value > 0) {
+      const height = splitBox.value?.clientHeight ?? 0;
+      if (height === 0) return;
+      splitHeight.value = height;
+      if (!measured) {
+        measured = true;
         detailsStart.value = detailsMin.value;
         splitKey.value++;
       }
@@ -526,7 +541,7 @@ defineExpose({
       >
         <SplitterPanel
           :size="100 - detailsStart"
-          :min-size="15"
+          :min-size="tableMin"
           class="flex min-h-0 flex-col gap-1"
         >
           <div
@@ -633,7 +648,7 @@ defineExpose({
                   <!-- Server text only ever goes in as text. -->
                   <span
                     :data-col="c"
-                    :title="data.tooltip[c]"
+                    :title="cellTitle(c, data.tooltip[c], data.cells[c])"
                     :class="[
                       'block truncate',
                       COUNT_COLUMNS.has(c) ? 'text-right' : '',

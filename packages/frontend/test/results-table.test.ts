@@ -16,7 +16,7 @@ import {
 } from "core";
 import PrimeVue from "primevue/config";
 import type { JobDto, RowDto, Snapshot } from "shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ResultsTable from "../src/components/ResultsTable.vue";
 import { css, riskText } from "../src/components/risk-colors";
@@ -277,11 +277,13 @@ describe("ResultsTable", () => {
       "Breach sources: Stealer Logs 4 (2024-03). Newer leaks may exist: not every record is dated." +
         " Infostealer records and some sources carry no date, so an empty date does not mean an old leak.",
     );
-    expect(
-      cell(w, "a.example.com", "Host").attributes("title"),
-    ).toBeUndefined();
+    // A cell a fixed layout can cut shows its text in the tooltip, after its own tip.
+    expect(cell(w, "a.example.com", "Host").attributes("title")).toBe(
+      "a.example.com",
+    );
     expect(cell(w, "a.example.com", "Status").attributes("title")).toBe(
-      "Checked 2026-11-30 11:59 UTC",
+      "Checked 2026-11-30 11:59 UTC\n" +
+        cell(w, "a.example.com", "Status").text(),
     );
   });
 
@@ -1086,5 +1088,62 @@ describe("ResultsTable, the rest line and the scope hint", () => {
     radar.state.options = { ...opts, includeOutOfScope: true };
     await settle();
     expect(w.find("[data-scope-hint]").exists()).toBe(false);
+  });
+});
+
+describe("the splitter between the table and the details", () => {
+  let tell: () => void = () => undefined;
+  let height = 0;
+  const had = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientHeight",
+  );
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          tell = cb;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => height,
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (had !== undefined)
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", had);
+    else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  });
+
+  const basis = (w: VueWrapper): string[] =>
+    w
+      .findAll("[data-split] [data-pc-name='splitterpanel']")
+      .map((p) => (p.element as HTMLElement).style.flexBasis);
+
+  it("is made again once for the first real height, not when the page comes back", async () => {
+    const { w } = await table([rowOf("a.example.com")]);
+    const before = w.find("[data-split]").element;
+    height = 800;
+    tell();
+    await settle();
+    const started = w.find("[data-split]").element;
+    // 280 px of 800 px for the details, the rest for the table.
+    expect(started).not.toBe(before);
+    expect(basis(w)[1]).toContain("35%");
+    // Leaving the page reports 0, coming back a height: nothing is made again or reset.
+    height = 0;
+    tell();
+    await settle();
+    height = 900;
+    tell();
+    await settle();
+    expect(w.find("[data-split]").element).toBe(started);
+    expect(basis(w)[1]).toContain("35%");
   });
 });

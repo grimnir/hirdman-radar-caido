@@ -400,12 +400,16 @@ export class JobQueue {
     }
   }
 
-  /** Queues the job unless the queue is closed; an active job doing the same work is returned instead. */
+  /** Queues the job unless the queue is closed; an active job of the same project doing the same work is returned instead. */
   private add(job: Job): Job {
     if (this.closed) return job;
     // A held re-check does not swallow a check the user asks for now.
     const same = this.list.find(
-      (j) => !jobStateFinished(j.state) && !j.held && j.sameWork(job),
+      (j) =>
+        !jobStateFinished(j.state) &&
+        !j.held &&
+        j.projectId === job.projectId &&
+        j.sameWork(job),
     );
     if (same !== undefined) {
       // The user asks for a check the plugin queued: it goes with the user's jobs now.

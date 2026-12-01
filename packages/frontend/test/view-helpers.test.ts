@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { segments } from "../src/components/login-view";
 import { fitWidth, NameColumn } from "../src/components/name-column";
 import {
+  cellTitle,
   shownCell,
   type SortKey,
   sortRows,
@@ -176,5 +177,28 @@ describe("segments", () => {
       text: "<img src=x> ",
       hit: false,
     });
+  });
+});
+
+describe("cellTitle", () => {
+  it("shows the cell text when the cell has no tip", () => {
+    expect(cellTitle("Host", undefined, "a.example.com")).toBe("a.example.com");
+    expect(cellTitle("Host", "", "a.example.com")).toBe("a.example.com");
+    expect(cellTitle("Host", undefined, "")).toBeUndefined();
+  });
+
+  it("keeps the tip and adds the cut text after it", () => {
+    expect(cellTitle("Change", "Before: 10", "Infostealer +3, Work +5")).toBe(
+      "Before: 10\nInfostealer +3, Work +5",
+    );
+    expect(cellTitle("Status", "Checked 2026-11-18", "")).toBe(
+      "Checked 2026-11-18",
+    );
+    expect(cellTitle("Risk", "High", "High")).toBe("High");
+  });
+
+  it("leaves the columns that are not cut as they were", () => {
+    expect(cellTitle("DB", undefined, "12345")).toBeUndefined();
+    expect(cellTitle("Triage", "Note: x", "Done")).toBe("Note: x");
   });
 });

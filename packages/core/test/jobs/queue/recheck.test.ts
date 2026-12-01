@@ -277,3 +277,48 @@ it("a recheck that fails again spawns no other", async () => {
   expect(rechecks(q)).toEqual([first]);
   expect(t.radar.started).toHaveLength(2);
 });
+
+/** P's re-check is released and waits behind a running job; returns it and the release of that job. */
+async function releasedAndWaiting(t: QueueHarness, q: JobQueue) {
+  const first = await t.pendingRecheck(q);
+  const hold = await t.holdWorker(q);
+  await t.manual.advance(DELAY);
+  await until(() => !first.held);
+  expect(first.state).toBe("WAITING");
+  return { first, hold };
+}
+
+it("a waiting recheck of one project does not swallow the recheck of another", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const { first, hold } = await releasedAndWaiting(t, q);
+  // p2's job ends and asks for a re-check of the same host while P's is released and waiting.
+  (
+    q as unknown as { scheduleRecheck(h: string[], p: string): void }
+  ).scheduleRecheck(["x.a.example.com"], "p2");
+  const now = rechecks(q);
+  expect(now).toHaveLength(2);
+  expect(now[0]).toBe(first);
+  expect(now[1]?.projectId).toBe("p2");
+  hold.release();
+});
+
+it("a check the user asks for in another project is not folded into a waiting job", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const { first, hold } = await releasedAndWaiting(t, q);
+  const mine = q.submit(
+    "CHECK_HOSTS",
+    undefined,
+    ["x.a.example.com"],
+    false,
+    "p2",
+  );
+  expect(mine).not.toBe(first);
+  expect(mine.projectId).toBe("p2");
+  // The same project still gets the job already waiting.
+  expect(
+    q.submit("CHECK_HOSTS", undefined, ["x.a.example.com"], false, P),
+  ).toBe(first);
+  hold.release();
+});
