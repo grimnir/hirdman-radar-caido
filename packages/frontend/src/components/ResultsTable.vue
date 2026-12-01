@@ -331,15 +331,24 @@ watch(shown, () => {
   fitHost();
 });
 
+// Every column keeps the width it is given and a long cell is cut with its tooltip; the table is as wide as its
+// columns, or as the pane when that is wider, and the pane scrolls sideways for the rest.
+const HEADER_ROOM = 16;
+const TABLE_STYLE = {
+  tableLayout: "fixed",
+  width: "100%",
+};
+
 const columnStyle = (c: (typeof COLUMNS)[number]): Record<string, string> => {
   if (c === "Host") {
     const w = `${hostWidth.value}px`;
     return { width: w, minWidth: w };
   }
   const chars = Math.max(SAMPLES[c].length, c.length);
-  const w = `calc(${chars}ch + ${MARGIN}px)`;
-  // Status alone grows to take what the other columns leave.
-  return c === "Status" ? { minWidth: w } : { width: w, minWidth: w };
+  // A fixed layout cuts the header of a short column at its sort arrow, so there is room for the cell padding too.
+  const w = `calc(${chars}ch + ${MARGIN + HEADER_ROOM}px)`;
+  // Status has a width too: a fixed layout gives a column without one only what the others leave, which can be 0.
+  return { width: w, minWidth: w };
 };
 
 // A selected row takes the selection colours, as in Burp.
@@ -598,6 +607,7 @@ defineExpose({
               :sort-order="sortKey?.order"
               resizable-columns
               column-resize-mode="expand"
+              :table-style="TABLE_STYLE"
               size="small"
               :row-class="() => 'h-7'"
               context-menu
