@@ -80,6 +80,11 @@ function optionalText(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
+/** What a call says when the project the page showed is not the one open now. */
+export const PROJECT_CHANGED = "The open project changed; the action stopped.";
+export const IMPORT_PROJECT_CHANGED =
+  "The open project changed; the import stopped.";
+
 /**
  * The RadarApi the page calls, which always acts on the current Caido project, over the plugin's parts (RadarPlugin)
  * and what the page is sent (PageView). Registered with Caido's RPC before anything is loaded: each call waits for the
@@ -113,6 +118,20 @@ export class RadarService implements RadarApi {
     // Opening the page is where an edit of the selected scope shows: every row is asked again.
     pd?.scope.clear();
     return this.p.view.snapshot(pd);
+  }
+
+  /**
+   * The current project, loaded. A page that names the project it showed (`expected`, null when not given) is refused
+   * when another is open now, so a call that was made for one project never lands in the next.
+   */
+  private async hereFor(
+    expected: unknown,
+    refusal = PROJECT_CHANGED,
+  ): Promise<ProjectData> {
+    const pd = await this.p.here();
+    const id = optionalText(expected);
+    if (id !== undefined && id !== pd.id) throw new Error(refusal);
+    return pd;
   }
 
   /** Port of Java RadarTab.submit: the typed text gives the domain, or the reason nothing is queued. */
@@ -284,10 +303,11 @@ export class RadarService implements RadarApi {
     hosts: string[],
     statusArg?: string,
     noteArg?: string,
+    expectedProject?: string,
   ): Promise<void> {
     const status = optionalText(statusArg);
     const note = optionalText(noteArg);
-    const pd = await this.p.here();
+    const pd = await this.hereFor(expectedProject);
     pd.store.triage(hosts, (t) =>
       triage(
         status === undefined ? t.status : parseTriageStatus(status),
@@ -296,8 +316,8 @@ export class RadarService implements RadarApi {
     );
   }
 
-  async remove(hosts: string[]): Promise<void> {
-    const pd = await this.p.here();
+  async remove(hosts: string[], expectedProject?: string): Promise<void> {
+    const pd = await this.hereFor(expectedProject);
     pd.store.remove(hosts);
   }
 
@@ -321,9 +341,12 @@ export class RadarService implements RadarApi {
   }
 
   /** The scope selected at the top of Caido: every row's scope is asked again, and rows that came into scope may get findings. */
-  async setScope(scopeIdArg: string | undefined): Promise<void> {
+  async setScope(
+    scopeIdArg: string | undefined,
+    expectedProject?: string,
+  ): Promise<void> {
     const scopeId = optionalText(scopeIdArg);
-    const pd = await this.p.here();
+    const pd = await this.hereFor(expectedProject);
     pd.scopeId = scopeId;
     pd.scope.clear();
     this.p.rows.changed(
@@ -369,8 +392,11 @@ export class RadarService implements RadarApi {
     );
   }
 
-  async importJson(text: string): Promise<ImportResult> {
-    const pd = await this.p.here();
+  async importJson(
+    text: string,
+    expectedProject?: string,
+  ): Promise<ImportResult> {
+    const pd = await this.hereFor(expectedProject, IMPORT_PROJECT_CHANGED);
     return importInto(
       pd.store,
       text,

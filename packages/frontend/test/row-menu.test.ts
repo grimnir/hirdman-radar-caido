@@ -35,7 +35,13 @@ import { menuEntries } from "../src/components/row-menu";
 import { type Radar, useRadarState } from "../src/state/radar-state";
 import { REPLAY_TIP, replayLine, SEND_FILES } from "../src/texts";
 
-import { FakeSdk, project, settle, snapshot } from "./fakes/fake-sdk";
+import {
+  FakeSdk,
+  project,
+  PROJECT_A,
+  settle,
+  snapshot,
+} from "./fakes/fake-sdk";
 import { fakeLayout } from "./fakes/layout";
 
 // Ports of the row menu parts of Java RadarTabTest and TriageActionsTest, of BurpRepeaterTest (Replay) and of
@@ -585,7 +591,7 @@ describe("Copy and Remove", () => {
     expect(s.fake.argsOf("copyText")).toHaveLength(1);
     await box.trigger("keydown", { key: "Delete" });
     await settle();
-    expect(s.fake.argsOf("remove")).toEqual([[["a.example.com"]]]);
+    expect(s.fake.argsOf("remove")).toEqual([[["a.example.com"], PROJECT_A]]);
   });
 
   it("Remove asks first for more than one host, with Cancel as the default", async () => {
@@ -605,14 +611,14 @@ describe("Copy and Remove", () => {
     await pick(s, "remove");
     await s.w.find("[data-send]").trigger("click");
     await settle();
-    expect(s.fake.argsOf("remove")).toEqual([[hosts]]);
+    expect(s.fake.argsOf("remove")).toEqual([[hosts, PROJECT_A]]);
   });
 
   it("Remove takes one host without asking", async () => {
     const s = await table([rowOf("a.example.com")]);
     await openMenu(s, ["a.example.com"]);
     await pick(s, "remove");
-    expect(s.fake.argsOf("remove")).toEqual([[["a.example.com"]]]);
+    expect(s.fake.argsOf("remove")).toEqual([[["a.example.com"], PROJECT_A]]);
   });
 });
 
@@ -701,7 +707,7 @@ describe("triage", () => {
     await s.w.find("[data-triage-ok]").trigger("click");
     await settle();
     expect(s.fake.argsOf("triage")).toEqual([
-      [["a.example.com"], "REPORTED", "reported to the owner"],
+      [["a.example.com"], "REPORTED", "reported to the owner", PROJECT_A],
     ]);
     expect(s.w.find("[data-triage-dialog]").exists()).toBe(false);
   });
@@ -783,7 +789,7 @@ describe("triage", () => {
     await settle();
     // No note is sent: the backend keeps each host's own.
     expect(s.fake.argsOf("triage")).toEqual([
-      [["a.example.com", "b.example.com"], "IGNORED"],
+      [["a.example.com", "b.example.com"], "IGNORED", undefined, PROJECT_A],
     ]);
   });
 
@@ -801,7 +807,7 @@ describe("triage", () => {
     await s.w.find('[data-status="REPORTED"]').trigger("click");
     await settle();
     expect(s.fake.argsOf("triage")).toEqual([
-      [["a.example.com", "b.example.com"], "REPORTED"],
+      [["a.example.com", "b.example.com"], "REPORTED", undefined, PROJECT_A],
     ]);
   });
 

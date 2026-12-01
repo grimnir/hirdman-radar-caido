@@ -22,7 +22,7 @@ import {
   VERSION_TIP,
 } from "../src/texts";
 
-import { FakeSdk, row, settle, snapshot } from "./fakes/fake-sdk";
+import { FakeSdk, PROJECT_A, row, settle, snapshot } from "./fakes/fake-sdk";
 
 // Ports of the cases of Java ExportActionsTest that apply in Caido, and the diagnostics copy of RadarTab. Nothing here
 // sends to the radar server, so every item works in a Private project too. A file is saved by the browser's download
@@ -744,6 +744,30 @@ describe("Import JSON of a file above the piece size", () => {
     expect(s.fake.toasts.at(-1)?.message).toBe(
       importStopped("big.json", imported, 1300, "the file is empty"),
     );
+  });
+
+  it("names the project it started in on every piece, and stops with the hosts so far when the backend says another is open", async () => {
+    const s = await menu([A]);
+    let call = 0;
+    await importing(s, new File([BIG], "big.json"), (text) => {
+      call++;
+      if (call === 2) {
+        throw new Error("The open project changed; the import stopped.");
+      }
+      return addAll(text);
+    });
+    const args = s.fake.argsOf("importJson");
+    expect(args.map((a) => a[1])).toEqual([PROJECT_A, PROJECT_A]);
+    const imported = hostsOf(piecesOf(s)[0] as string).length;
+    expect(s.fake.toasts.at(-1)).toEqual({
+      message: importStopped(
+        "big.json",
+        imported,
+        1300,
+        "The open project changed; the import stopped.",
+      ),
+      variant: "error",
+    });
   });
 
   it("a failure of the first piece says that none went in", async () => {

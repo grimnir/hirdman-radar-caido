@@ -161,7 +161,8 @@ type Imported = Extract<ImportResult, { kind: "imported" }>;
 /**
  * Sends a big file to the backend in pieces, one call each, after the whole file was checked here. The result is the one
  * of a single import, as every host is in one piece only and the counts add up. When a piece fails, the answer says how
- * many hosts went in before it.
+ * many hosts went in before it. Every piece names the project the import started in, so the backend refuses the
+ * rest when another project opens meanwhile.
  */
 async function importInPieces(
   radar: Radar,
@@ -170,10 +171,11 @@ async function importInPieces(
 ): Promise<{ done: Imported } | { stopped: number; why: string }> {
   const sum = { added: 0, updated: 0, kept: 0, full: 0 };
   let hosts = 0;
+  const project = radar.state.project.projectId;
   for (const piece of piecesOf(text)) {
     let r: ImportResult;
     try {
-      r = await radar.sdk.backend.importJson(piece);
+      r = await radar.sdk.backend.importJson(piece, project);
     } catch (e) {
       return { stopped: hosts, why: messageOf(e) };
     }

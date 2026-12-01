@@ -21,6 +21,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NOT_WIRED } from "../src/services/api";
 import { NO_PROJECT, PROJECT_UNREAD } from "../src/services/plugin";
+import {
+  IMPORT_PROJECT_CHANGED,
+  PROJECT_CHANGED,
+} from "../src/services/radar-service";
 import { type RadarService, startRadar } from "../src/services/radar-service";
 import { Repo } from "../src/storage/repo";
 import { migrate } from "../src/storage/schema";
@@ -1345,6 +1349,42 @@ describe("backend wiring", () => {
       ]),
     );
     expect(marks["partner.example.com"] ?? false).toBe(false);
+  });
+
+  it("a call that names the project the page showed is refused when another project is open, and acts when it is the open one", async () => {
+    const db = await database(async (repo) => {
+      await repo.saveRows(A, [checked("a.example.com")], []);
+    });
+    const w = await started({ db });
+    const changed = PROJECT_CHANGED;
+    // The page showed B; Caido has A open.
+    expect(
+      await rejects(w.fake.call("importJson", exportOf(["x.example.com"]), B)),
+    ).toBe(IMPORT_PROJECT_CHANGED);
+    expect(await rejects(w.fake.call("remove", ["a.example.com"], B))).toBe(
+      changed,
+    );
+    expect(
+      await rejects(w.fake.call("triage", ["a.example.com"], "DONE", "n", B)),
+    ).toBe(changed);
+    expect(await rejects(w.fake.call("setScope", "s1", B))).toBe(changed);
+    const rows = async (): Promise<string[]> =>
+      (await w.fake.call("snapshot")).rows.map((r) => r.result.host);
+    expect(await rows()).toEqual(["a.example.com"]);
+    expect((await w.fake.call("snapshot")).project.scopeId).toBeUndefined();
+    // Not given (the RPC turns undefined into null), or the open project: the call goes through.
+    expect(
+      await w.fake.call(
+        "importJson",
+        exportOf(["x.example.com"]),
+        null as never,
+      ),
+    ).toMatchObject({ kind: "imported" });
+    expect(
+      await w.fake.call("importJson", exportOf(["y.example.com"]), A),
+    ).toMatchObject({ kind: "imported" });
+    await w.fake.call("remove", ["a.example.com"], A);
+    expect((await rows()).sort()).toEqual(["x.example.com", "y.example.com"]);
   });
 
   it("checkServer asks the server again, as Burp's Try again did", async () => {

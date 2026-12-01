@@ -87,7 +87,7 @@ const removeSelected = (): void => {
   if (h.length === 0) return;
   const go = (): void => {
     void radar.attempt("The hosts could not be removed", () =>
-      radar.sdk.backend.remove(h),
+      radar.sdk.backend.remove(h, radar.state.project.projectId),
     );
   };
   if (h.length > 1) radar.confirm(removeQuestion(h.length), go, REMOVE);
@@ -200,7 +200,12 @@ const setStatus = (status: string): void => {
   const h = hosts();
   close();
   void radar.attempt("The triage could not be saved", () =>
-    radar.sdk.backend.triage(h, status),
+    radar.sdk.backend.triage(
+      h,
+      status,
+      undefined,
+      radar.state.project.projectId,
+    ),
   );
 };
 

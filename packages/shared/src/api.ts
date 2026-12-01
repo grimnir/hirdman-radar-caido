@@ -29,11 +29,23 @@ export type RadarApi = {
   removeFinished(): Promise<void>;
   /** How many findings were created. */
   createFindings(hosts: string[]): Promise<number>;
-  triage(hosts: string[], status?: string, note?: string): Promise<void>;
-  remove(hosts: string[]): Promise<void>;
+  /**
+   * `expectedProject` is the project the page showed the hosts of: the call is refused when another project is open now.
+   * The same holds for remove, setScope and importJson.
+   */
+  triage(
+    hosts: string[],
+    status?: string,
+    note?: string,
+    expectedProject?: string,
+  ): Promise<void>;
+  remove(hosts: string[], expectedProject?: string): Promise<void>;
   setPrivate(on: boolean): Promise<void>;
   /** The scope selected at the top of Caido; undefined for "Unset Scope". */
-  setScope(scopeId: string | undefined): Promise<void>;
+  setScope(
+    scopeId: string | undefined,
+    expectedProject?: string,
+  ): Promise<void>;
   getOptions(): Promise<Options>;
   /** Saves the given settings and answers with all of them as kept. */
   setOptions(o: Partial<Options>): Promise<Options>;
@@ -46,7 +58,7 @@ export type RadarApi = {
     hosts?: string[],
     domain?: string,
   ): Promise<{ name: string; text: string }>;
-  importJson(text: string): Promise<ImportResult>;
+  importJson(text: string, expectedProject?: string): Promise<ImportResult>;
   copyText(kind: CopyKind, hosts: string[]): Promise<string>;
   diagnostics(): Promise<string>;
   /** Asks the server for /meta again, as the server line's Try again; nothing is sent in a Private project or without one. */

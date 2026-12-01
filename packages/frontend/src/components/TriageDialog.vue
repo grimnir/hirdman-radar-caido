@@ -52,12 +52,13 @@ const save = (): void => {
   const hosts = [...t.hosts];
   const chosen = parseTriageStatus(status.value);
   const text = note.value;
+  const project = radar.state.project.projectId;
   radar.closeTriage();
   void radar.attempt("The triage could not be saved", () =>
     // Several hosts keep their own notes: only the status is sent.
     hosts.length === 1
-      ? radar.sdk.backend.triage(hosts, chosen, text)
-      : radar.sdk.backend.triage(hosts, chosen),
+      ? radar.sdk.backend.triage(hosts, chosen, text, project)
+      : radar.sdk.backend.triage(hosts, chosen, undefined, project),
   );
 };
 </script>
