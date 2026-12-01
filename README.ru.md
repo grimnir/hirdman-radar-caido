@@ -266,7 +266,8 @@ now, +5 a minute», если сервер его присылает. Прове�
 1. Установите *Hirdman Radar* из магазина плагинов Caido или скачайте
    `plugin_package.zip` и подпись `plugin_package.zip.sig` со
    [страницы релизов](https://github.com/grimnir/hirdman-radar-caido/releases/latest)
-   либо соберите плагин сами (ниже).
+   либо соберите плагин сами (ниже). Скачанный zip сначала проверьте по подписи,
+   как описано в разделе [Checking a release](SECURITY.md#checking-a-release).
 2. В Caido откройте страницу Plugins и установите пакет из zip-файла.
 3. Откройте *Hirdman Radar* в боковой панели.
 

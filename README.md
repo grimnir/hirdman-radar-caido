@@ -265,7 +265,8 @@ itself while Caido is open.
 1. Install *Hirdman Radar* from Caido's plugin store, or download
    `plugin_package.zip` and its signature `plugin_package.zip.sig` from the
    [releases page](https://github.com/grimnir/hirdman-radar-caido/releases/latest)
-   or build it yourself (below).
+   or build it yourself (below). Check a downloaded zip against its signature
+   first, as described in [Checking a release](SECURITY.md#checking-a-release).
 2. In Caido, open the Plugins page and install the package from the zip file.
 3. Open *Hirdman Radar* in the sidebar.
 
