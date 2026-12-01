@@ -176,6 +176,29 @@ it("a scan cut by the hourly limit says so instead of failed", async () => {
   expect(t.store.host("mail.example.com")?.status).toBe("FOUND");
 });
 
+it("a scan cut by the hourly limit and over the subdomain limit joins the two notes with one period", async () => {
+  const t = new Harness();
+  t.radar.polls.push(
+    page(
+      5,
+      true,
+      rootCheck("example.com"),
+      check("vpn.example.com", false),
+      HOURLY_WARNING,
+      check("mail.example.com", false),
+      ev(
+        "subdomain_limit",
+        '{"count":400,"discovered":403,"message":"Large perimeter"}',
+      ),
+      done(3, 2),
+    ),
+  );
+  const j = t.domainJob();
+  await t.run(j);
+  expect(j.status).toContain("Not checked yet. Large perimeter");
+  expect(j.status).not.toContain("..");
+});
+
 it("a host cut by the hourly limit keeps its earlier counts", async () => {
   const t = new Harness();
   t.store.apply(

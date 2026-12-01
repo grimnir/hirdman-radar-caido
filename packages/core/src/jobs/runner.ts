@@ -1177,7 +1177,9 @@ export class JobRunner {
         failed,
         savedScan,
       );
-      tail = StatusText.HOURLY_CUT + tail;
+      // The cut text ends with its own period, as the saved-scan note does.
+      tail =
+        StatusText.HOURLY_CUT + (tail.startsWith(".") ? tail.slice(1) : tail);
     } else {
       done = StatusText.done(hosts, withLeaks, unchecked, savedScan);
     }
