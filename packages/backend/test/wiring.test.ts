@@ -1394,6 +1394,47 @@ describe("backend wiring", () => {
     expect((await rows()).sort()).toEqual(["x.example.com", "y.example.com"]);
   });
 
+  it("a scope question for a project that is no longer the open one is not asked and not kept", async () => {
+    const w = await started();
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    await w.fake.call("setScope", "s1");
+    const inner = w.radar as unknown as {
+      p: {
+        here(): Promise<{ id: string; scope: Map<string, boolean> }>;
+        view: {
+          askScope(
+            pd: { id: string; scope: Map<string, boolean> },
+            host: string,
+          ): boolean | undefined;
+        };
+      };
+    };
+    const pd = await inner.p.here();
+    // Caido now has B open; a scan that began in A is still asking.
+    await w.fake.switchProject(B);
+    const asked = w.fake.scopeAsked.get("a.example.com");
+    expect(inner.p.view.askScope(pd, "a.example.com")).toBeUndefined();
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(asked);
+    expect(pd.scope.has("a.example.com")).toBe(false);
+  });
+
+  it("opening the page again asks Caido for the scope again and sends nothing to the radar server", async () => {
+    const w = await started();
+    w.fake.caido.traffic("a.example.com", "/");
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    await w.fake.call("setScope", "s1");
+    const inScope = async (): Promise<boolean | undefined> =>
+      (await w.fake.call("snapshot")).rows.find(
+        (r) => r.result.host === "a.example.com",
+      )?.marks.inScope;
+    await w.fake.call("importJson", exportOf(["a.example.com"]));
+    expect(await inScope()).toBe(true);
+    w.fake.scopes.set("s1", new Set());
+    const sent = w.fake.server.log().length;
+    expect(await inScope()).toBe(false);
+    expect(w.fake.server.log()).toHaveLength(sent);
+  });
+
   it("checkServer asks the server again, as Burp's Try again did", async () => {
     const w = await started({
       before: (fake) => {

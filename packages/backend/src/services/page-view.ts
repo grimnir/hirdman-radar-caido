@@ -189,7 +189,8 @@ export class PageView {
    */
   askScope(pd: ProjectData, host: string): boolean | undefined {
     const scopeId = pd.scopeId;
-    if (scopeId === undefined) return undefined;
+    // Only the open project's scopes are Caido's to answer: another project's host is not asked and nothing is kept.
+    if (scopeId === undefined || pd.id !== this.p.current?.id) return undefined;
     try {
       const inScope = this.p.sdk.requests.inScope(
         new RequestSpec(`https://${host}/`),
