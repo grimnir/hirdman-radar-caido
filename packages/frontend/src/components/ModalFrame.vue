@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 const { label } = defineProps<{
   /** The dialog's name for screen readers. */
@@ -16,11 +16,19 @@ const focusable = (): HTMLElement[] =>
     ) ?? [],
   );
 
+// The control that had the keyboard when the dialog opened gets it back when the dialog closes.
+let opener: Element | undefined;
+
 // The first control marked data-initial gets the keyboard, else the first one.
 onMounted(async () => {
+  opener = document.activeElement ?? undefined;
   await nextTick();
   const all = focusable();
   (box.value?.querySelector<HTMLElement>("[data-initial]") ?? all[0])?.focus();
+});
+
+onBeforeUnmount(() => {
+  if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
 });
 
 // Escape closes; Tab stays inside the dialog while it is open.
