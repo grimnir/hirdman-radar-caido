@@ -707,6 +707,24 @@ describe("CaidoFindings", () => {
     expect(w.s.logs).toEqual([notStored(mail)]);
   });
 
+  it("a candidate whose stored response cannot be read is skipped for the next one", async () => {
+    const w = await world();
+    const login = w.caido.traffic(VPN, "/login", { response: FORM_PAGE });
+    w.caido.traffic(VPN, "/login", {
+      response: { ...FORM_PAGE, unreadable: true },
+    });
+    await w.findings.create(
+      P1,
+      planLoginFinding(
+        withLogin(row(VPN, "CHECKED", STEALER), LOGIN_PAGE),
+        true,
+        OPTIONS,
+      ),
+      AUTO,
+    );
+    expect(w.caido.finding(key(VPN, "login_page"))?.requestId).toBe(login);
+  });
+
   it("an HTML page that shows the login beats a newer script that shows it too", async () => {
     const w = await world();
     const basic: LoginPage = {

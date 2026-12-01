@@ -18,6 +18,8 @@ interface StoredResponse {
   readonly body: string;
   /** The body length Caido states, when a test needs one the body does not have. */
   readonly length?: number;
+  /** A response whose body Caido cannot give: reading it throws. */
+  readonly unreadable?: boolean;
 }
 
 /** A response with the status, the Content-Type and the body given. */
@@ -97,13 +99,17 @@ function responseOf(r: StoredResponse, read: () => void): Response {
     getRaw: () => ({
       toText: () => `HTTP/1.1 ${String(r.code)} OK\r\n${head}\r\n${r.body}`,
     }),
-    getBody: () => ({
-      length: r.length ?? bytes.length,
-      toRaw: () => {
-        read();
-        return bytes;
-      },
-    }),
+    getBody: () => {
+      if (r.unreadable === true)
+        throw new Error("the stored body cannot be read");
+      return {
+        length: r.length ?? bytes.length,
+        toRaw: () => {
+          read();
+          return bytes;
+        },
+      };
+    },
   } as unknown as Response;
 }
 

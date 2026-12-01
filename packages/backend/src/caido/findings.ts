@@ -112,6 +112,19 @@ function headerOf(response: Response): (name: string) => string | undefined {
   return (name) => response.getHeader(name)?.[0];
 }
 
+/** `shows`, with a stored response that cannot be read counting as not showing it: the next candidate is tried. */
+function showsSafely(
+  request: Request,
+  response: Response,
+  login: LoginPage,
+): boolean {
+  try {
+    return shows(request, response, login);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether the stored response shows the noted login page, as Burp's LoginLookup.shows: core's detector, run on the
  * stored request's path and response (the body only for HTML, at most its start), gives the same kind, label and path.
@@ -400,7 +413,7 @@ export class CaidoFindings {
         .execute();
       let newest: Anchor | undefined;
       for (const { request, response } of page.items) {
-        if (response === undefined || !shows(request, response, login)) {
+        if (response === undefined || !showsSafely(request, response, login)) {
           continue;
         }
         // An HTML page beats a script or an image that shows the same login.
