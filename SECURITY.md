@@ -27,7 +27,8 @@ A release carries `plugin_package.zip` and its Ed25519 signature,
 after it is published.
 
 To check a zip you downloaded, save the public key below as
-`hirdman-radar-public.pem` next to the two files and run:
+`hirdman-radar-public.pem` next to the two files and run it with OpenSSL 3.0 or newer
+(older versions and LibreSSL may not take `-rawin`):
 
 ```
 openssl pkeyutl -verify -pubin -inkey hirdman-radar-public.pem -rawin -in plugin_package.zip -sigfile plugin_package.zip.sig
