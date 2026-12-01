@@ -110,6 +110,8 @@ export class RadarService implements RadarApi {
     await this.p.synced();
     const c = this.p.current;
     const pd = c === undefined ? undefined : await this.p.projects.get(c.id);
+    // Opening the page is where an edit of the selected scope shows: every row is asked again.
+    pd?.scope.clear();
     return this.p.view.snapshot(pd);
   }
 
@@ -224,7 +226,8 @@ export class RadarService implements RadarApi {
         const h = item.request.getHost().toLowerCase();
         if (seen.has(h)) continue;
         seen.add(h);
-        if (this.p.view.scopeOf(pd, h) === true) hosts.push(h);
+        // Asked fresh, as the traffic check does: an edit of the selected scope sends no event to the plugin.
+        if (this.p.view.askScope(pd, h) === true) hosts.push(h);
       }
       if (!found.pageInfo.hasNextPage) return { hosts, allRead: true };
       after = found.pageInfo.endCursor;

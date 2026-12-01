@@ -690,16 +690,16 @@ describe("backend wiring", () => {
       "a.example.com": false,
       "b.example.com": true,
     });
-    // Asked once per host for each scope, however often the rows are shown.
+    // Asked once per host for each scope and each opening of the page, however often the rows are shown.
     await w.fake.call("snapshot");
     await w.fake.call("snapshot");
-    expect(w.fake.scopeAsked.get("a.example.com")).toBe(2);
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(4);
     expect(
       await w.fake.call("importJson", exportOf(["c.example.com"])),
     ).toMatchObject({ kind: "imported", hosts: 1 });
     await advance(w.fake, 250);
     expect(w.fake.scopeAsked.get("c.example.com")).toBe(1);
-    expect(w.fake.scopeAsked.get("a.example.com")).toBe(2);
+    expect(w.fake.scopeAsked.get("a.example.com")).toBe(4);
   });
 
   it("a null scope id from the RPC means no scope", async () => {
@@ -1315,6 +1315,36 @@ describe("backend wiring", () => {
     expect(capped.hosts).toContain("late.example.com");
     expect(capped.hosts).not.toContain("later.example.com");
     expect(w.fake.logs).toContain(`log ${SCOPE_REQUESTS_LEFT_OUT}`);
+  });
+
+  it("check in-scope hosts asks Caido fresh: a host taken out of the scope after the first plan is not planned and never sent", async () => {
+    const w = await started();
+    w.fake.scopes.set("s1", new Set(["a.example.com", "partner.example.com"]));
+    for (const h of ["a.example.com", "partner.example.com"]) {
+      w.fake.caido.traffic(h, "/");
+    }
+    await w.fake.call("setScope", "s1");
+    expect([...(await w.fake.call("checkInScope")).hosts].sort()).toEqual([
+      "a.example.com",
+      "partner.example.com",
+    ]);
+    // The user edits the scope in Caido: no event reaches the plugin, only the next question does.
+    w.fake.scopes.set("s1", new Set(["a.example.com"]));
+    const second = await w.fake.call("checkInScope");
+    expect(second.hosts).toEqual(["a.example.com"]);
+    await w.fake.call("checkHosts", [...second.hosts], false);
+    await settle();
+    expect(
+      w.fake.server.sent.some((s) => s.body?.includes("partner") === true),
+    ).toBe(false);
+    // The fresh answers replace the session's: the rows show the new scope.
+    const marks = Object.fromEntries(
+      (await w.fake.call("snapshot")).rows.map((r) => [
+        r.result.host,
+        r.marks.inScope,
+      ]),
+    );
+    expect(marks["partner.example.com"] ?? false).toBe(false);
   });
 
   it("checkServer asks the server again, as Burp's Try again did", async () => {

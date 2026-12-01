@@ -172,14 +172,24 @@ export class PageView {
   }
 
   /**
-   * Whether the host is in the project's scope: asked of Caido once per host and scope, and only in the current
-   * project, whose scopes Caido knows. Undefined while no scope is selected or the answer is not known.
+   * Whether the host is in the project's scope: asked of Caido once per host until the cache is cleared (at a scope
+   * selection and whenever the page is opened), and only in the current project, whose scopes Caido knows. Undefined
+   * while no scope is selected or the answer is not known.
    */
   scopeOf(pd: ProjectData, host: string): boolean | undefined {
-    const scopeId = pd.scopeId;
-    if (scopeId === undefined) return undefined;
+    if (pd.scopeId === undefined) return undefined;
     const known = pd.scope.get(host);
     if (known !== undefined || pd.id !== this.p.current?.id) return known;
+    return this.askScope(pd, host);
+  }
+
+  /**
+   * The same question asked of Caido now, whatever the cache holds; the answer replaces the cached one. Undefined while
+   * no scope is selected or when Caido cannot answer.
+   */
+  askScope(pd: ProjectData, host: string): boolean | undefined {
+    const scopeId = pd.scopeId;
+    if (scopeId === undefined) return undefined;
     try {
       const inScope = this.p.sdk.requests.inScope(
         new RequestSpec(`https://${host}/`),
@@ -189,6 +199,7 @@ export class PageView {
       return inScope;
     } catch (e) {
       // Not kept: asked again next time.
+      pd.scope.delete(host);
       this.p.logOnce(SCOPE_FAILED, `${SCOPE_FAILED}: ${describe(e)}`);
       return undefined;
     }
