@@ -92,14 +92,70 @@ export function css(c: Rgb): string {
 
 const COLOR =
   /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/;
+const SRGB =
+  /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/;
 
-/** A computed CSS colour as RGB; undefined for anything else and for a transparent colour. */
+const alphaOf = (text: string | undefined): number => {
+  if (text === undefined) return 1;
+  const a = Number.parseFloat(text);
+  return text.endsWith("%") ? a / 100 : a;
+};
+
+let probe: CanvasRenderingContext2D | undefined;
+let probed = false;
+
+/**
+ * Any other CSS colour (oklch, oklab, lab, hsl, hex, a name): the browser's own canvas converts it to sRGB. Undefined
+ * where there is no canvas or the text is not a colour.
+ */
+function viaCanvas(text: string): Rgb | undefined {
+  try {
+    if (!probed) {
+      probed = true;
+      probe =
+        document
+          .createElement("canvas")
+          .getContext("2d", { willReadFrequently: true }) ?? undefined;
+    }
+    if (probe === undefined) return undefined;
+    // A text that is not a colour leaves fillStyle as it was, so two different starts tell it apart.
+    probe.fillStyle = "#000000";
+    probe.fillStyle = text;
+    const first = probe.fillStyle;
+    probe.fillStyle = "#ffffff";
+    probe.fillStyle = text;
+    if (first !== probe.fillStyle) return undefined;
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+    if (r === undefined || g === undefined || b === undefined || a === 0)
+      return undefined;
+    return { r, g, b };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A computed CSS colour as RGB; undefined for anything else and for a transparent colour. Browsers give `rgb()` for
+ * plain colours but `color(srgb ...)`, `oklch()` and the like for what a theme builds with colour functions.
+ */
 export function parseColor(text: string): Rgb | undefined {
-  const m = COLOR.exec(text.trim());
-  if (m === null) return undefined;
-  const alpha = m[4] === undefined ? 1 : Number.parseFloat(m[4]);
-  if (alpha === 0) return undefined;
-  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  const t = text.trim();
+  const m = COLOR.exec(t);
+  if (m !== null) {
+    if (alphaOf(m[4]) === 0) return undefined;
+    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  }
+  const c = SRGB.exec(t);
+  if (c !== null) {
+    if (alphaOf(c[4]) === 0) return undefined;
+    const ch = (v: string | undefined): number =>
+      Math.min(255, Math.round(Number(v) * 255));
+    return { r: ch(c[1]), g: ch(c[2]), b: ch(c[3]) };
+  }
+  if (t === "" || t === "transparent") return undefined;
+  return viaCanvas(t);
 }
 
 /** The first opaque background colour of the element or its parents; undefined when none is set. */

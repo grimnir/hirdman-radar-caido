@@ -1,5 +1,7 @@
+import type { RowView } from "core";
 import { describe, expect, it } from "vitest";
 
+import { cellLook } from "../src/components/results-view";
 import {
   contrast,
   isDark,
@@ -93,5 +95,41 @@ describe("RiskColors", () => {
     expect(parseColor("rgba(0, 0, 0, 0)")).toBeUndefined();
     expect(parseColor("transparent")).toBeUndefined();
     expect(parseColor("")).toBeUndefined();
+  });
+
+  it("colour functions a theme computes to are read, not dropped", () => {
+    expect(parseColor("color(srgb 0.992 0.957 0.933)")).toEqual({
+      r: 253,
+      g: 244,
+      b: 238,
+    });
+    expect(parseColor("color(srgb 1 1 1 / 0)")).toBeUndefined();
+    expect(parseColor("color(srgb 0 0 0 / 0.5)")).toEqual(BLACK);
+    expect(parseColor("rgb(10 20 30 / 0)")).toBeUndefined();
+  });
+});
+
+describe("a fresh breach on a light and a dark table", () => {
+  const fresh = {
+    breachDay: 20_000,
+    nowMs: 20_000 * 86_400_000,
+    risk: "NONE",
+    sort: {},
+  } as unknown as RowView;
+  const bgOf = (b: Rgb): Rgb => {
+    const look = cellLook(fresh, "Latest breach", "ALL", b);
+    const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(String(look.background));
+    return { r: Number(m?.[1]), g: Number(m?.[2]), b: Number(m?.[3]) };
+  };
+
+  it("a light background gets a light wash, not a dark bar", () => {
+    const cream = rgb(0xfdf4ee);
+    const washed = bgOf(cream);
+    expect(isDark(washed)).toBe(false);
+    expect(contrast(washed, cream)).toBeLessThan(1.3);
+  });
+
+  it("a dark background gets a dark wash", () => {
+    expect(isDark(bgOf(DARK_BG))).toBe(true);
   });
 });

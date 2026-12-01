@@ -355,12 +355,24 @@ const onKey = (e: KeyboardEvent): void => {
   box?.focus();
   box?.select();
 };
+// Caido's theme switch changes attributes of the page's root or body, so the colours are read again then.
+let themeWatch: MutationObserver | undefined;
 onMounted(() => {
   document.addEventListener("keydown", onKey);
   readBackground();
   fitHost();
+  if (typeof MutationObserver === "function") {
+    themeWatch = new MutationObserver(readBackground);
+    const o = {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-mode"],
+    };
+    themeWatch.observe(document.documentElement, o);
+    themeWatch.observe(document.body, o);
+  }
 });
 onBeforeUnmount(() => {
+  themeWatch?.disconnect();
   document.removeEventListener("keydown", onKey);
 });
 watch(shown, () => {
