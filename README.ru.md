@@ -4,7 +4,7 @@
 
 <h1 align="center">Hirdman Radar для Caido</h1>
 
-<p align="center">Версия 0.3.0 · Нужен Caido 0.60+ · API-ключ не нужен · <a href="LICENSE">PolyForm Shield 1.0.0</a></p>
+<p align="center">Версия 0.3.0 · Нужен Caido 0.59+ · API-ключ не нужен · <a href="LICENSE">PolyForm Shield 1.0.0</a></p>
 
 <p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
 
@@ -18,7 +18,7 @@ Hirdman Radar находит поддомены цели и для каждог�
 API-ключ не нужны. В Caido он называется *Hirdman Radar*. Это версия для Caido
 расширения Hirdman Radar для Burp Suite, с тем же номером версии, 0.3.0.
 
-**Нужен Caido 0.60 или новее.**
+**Нужен Caido 0.59 или новее (проверено на 0.59.0 и 0.60.0).**
 
 ## Как это работает
 
@@ -271,7 +271,7 @@ now, +5 a minute», если сервер его присылает. Прове�
 2. В Caido откройте страницу Plugins и установите пакет из zip-файла.
 3. Откройте *Hirdman Radar* в боковой панели.
 
-Нужен Caido 0.60 или новее.
+Нужен Caido 0.59 или новее (проверено на 0.59.0 и 0.60.0).
 
 ## Сборка
 

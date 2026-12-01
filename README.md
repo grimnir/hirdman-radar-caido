@@ -4,7 +4,7 @@
 
 <h1 align="center">Hirdman Radar for Caido</h1>
 
-<p align="center">Version 0.3.0 · Requires Caido 0.60+ · No API key needed · <a href="LICENSE">PolyForm Shield 1.0.0</a></p>
+<p align="center">Version 0.3.0 · Requires Caido 0.59+ · No API key needed · <a href="LICENSE">PolyForm Shield 1.0.0</a></p>
 
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
@@ -19,7 +19,7 @@ account or API key. In Caido it is called *Hirdman Radar*. It is the Caido
 version of the Hirdman Radar extension for Burp Suite and has the same version
 number, 0.3.0.
 
-**Requires Caido 0.60 or newer.**
+**Requires Caido 0.59 or newer (tested on 0.59.0 and 0.60.0).**
 
 ## How it works
 
@@ -270,7 +270,7 @@ itself while Caido is open.
 2. In Caido, open the Plugins page and install the package from the zip file.
 3. Open *Hirdman Radar* in the sidebar.
 
-Requires Caido 0.60 or newer.
+Requires Caido 0.59 or newer (tested on 0.59.0 and 0.60.0).
 
 ## Build
 

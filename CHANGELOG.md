@@ -7,7 +7,7 @@ Keep a Changelog, and the project uses Semantic Versioning.
 
 First release of Hirdman Radar for Caido. It is the Caido version of the Hirdman
 Radar extension for Burp Suite and starts at the Burp extension's version, 0.3.0.
-It needs Caido 0.60 or newer.
+It needs Caido 0.59 or newer (tested on 0.59.0 and 0.60.0).
 
 ### Added
 
