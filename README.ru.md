@@ -44,6 +44,12 @@ API-ключ не нужны. В Caido он называется *Hirdman Radar*
 пишет «Saved scan from <дата>, nothing was checked now» и предлагает *Fresh
 check*. Кнопку плагин сам не нажимает, а *Private project* её блокирует.
 
+![Страница Hirdman Radar после проверки домена: риск, scope и число утечек по каждому поддомену](docs/screenshot-results.png)
+
+![Находка Hirdman Radar в разделе Findings Caido: число записей из логов инфостилеров и ссылка на полный скан](docs/screenshot-findings.png)
+
+На скриншотах example.com и вымышленные числа.
+
 ## Поиск поддоменов
 
 Поиск идёт на сервере HIRDMAN, Caido получает готовый список.

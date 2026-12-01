@@ -45,6 +45,12 @@ says "Saved scan from <date>, nothing was checked now" and offers *Fresh
 check*. The plugin never presses that button for you, and a Private project
 blocks it.
 
+![The Hirdman Radar page after a domain check: risk, scope and the leak counts for each subdomain](docs/screenshot-results.png)
+
+![A Hirdman Radar finding in Caido's Findings: the number of infostealer log records and a link to the full scan](docs/screenshot-findings.png)
+
+The screenshots use example.com and made-up counts.
+
 ## Subdomain discovery
 
 The search runs on the HIRDMAN server, and Caido gets the finished list.
