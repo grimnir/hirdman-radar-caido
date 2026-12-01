@@ -21,7 +21,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import ResultsTable from "../src/components/ResultsTable.vue";
 import { css, riskText } from "../src/components/risk-colors";
 import { type Radar, useRadarState } from "../src/state/radar-state";
-import { EMPTY, emptyText, searchTip, WORKING } from "../src/texts";
+import {
+  EMPTY,
+  emptyText,
+  NO_PROJECT_HINT,
+  searchTip,
+  WORKING,
+} from "../src/texts";
 
 import { FakeSdk, project, settle, snapshot } from "./fakes/fake-sdk";
 import { fakeLayout } from "./fakes/layout";
@@ -879,6 +885,33 @@ describe("SummaryLine, the done line", () => {
     await w.find("[data-fresh]").trigger("click");
     await settle();
     expect(fake.argsOf("findAndCheck")).toEqual([[D, false]]);
+  });
+
+  it("the buttons that send are off without a project and say why", async () => {
+    const { w, fake } = await table(scanned, {
+      project: {
+        private: false,
+        loadFailed: false,
+        savingFails: false,
+        privateSaveFailed: false,
+        switchLoadFailed: false,
+      },
+      jobs: {
+        jobs: [
+          job({
+            kind: "SAVED_SCAN",
+            status: "Saved scan, nothing was checked now.",
+          }),
+        ],
+        otherProjectJobs: 0,
+      },
+    });
+    const fresh = w.find<HTMLButtonElement>("[data-fresh]");
+    expect(fresh.element.disabled).toBe(true);
+    expect(fresh.attributes("title")).toBe(NO_PROJECT_HINT);
+    await fresh.trigger("click");
+    await settle();
+    expect(fake.argsOf("findAndCheck")).toEqual([]);
   });
 
   it("the buttons that send are off in a Private project and say why", async () => {

@@ -97,7 +97,11 @@ const isPrivate = computed({
           :disabled="!s.loaded || withoutProject(s)"
           :title="withoutProject(s) ? NO_PROJECT_HINT : undefined"
         />
-        <label for="hr-private" :title="tip">{{ PRIVATE_LABEL }}</label>
+        <label
+          for="hr-private"
+          :title="withoutProject(s) ? NO_PROJECT_HINT : tip"
+          >{{ PRIVATE_LABEL }}</label
+        >
         <span data-private-help :title="tip">(?)</span>
       </div>
     </div>

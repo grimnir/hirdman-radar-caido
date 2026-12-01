@@ -12,12 +12,13 @@ import {
   serverLinePassed,
 } from "core";
 import PrimeVue from "primevue/config";
-import type { MetaDto } from "shared";
+import type { MetaDto, ProjectDto } from "shared";
 import { describe, expect, it } from "vitest";
 
 import { META } from "../../core/test/api/samples";
 import FooterLine from "../src/components/FooterLine.vue";
 import { type Radar, useRadarState } from "../src/state/radar-state";
+import { NO_PROJECT_HINT } from "../src/texts";
 
 import { FakeSdk, project, settle, snapshot } from "./fakes/fake-sdk";
 
@@ -44,6 +45,14 @@ async function footer(fake: FakeSdk): Promise<{
   });
   return { radar, w };
 }
+
+const NO_PROJECT_DTO: ProjectDto = {
+  private: false,
+  loadFailed: false,
+  savingFails: false,
+  privateSaveFailed: false,
+  switchLoadFailed: false,
+};
 
 const tryAgain = (w: VueWrapper) => w.find("[data-try-again]");
 
@@ -207,6 +216,18 @@ describe("FooterLine, RadarTabTest", () => {
     // not ported: "unticked, the server is asked again" (asked + 1): the backend asks /meta, not the page, and its
     // wiring tests count the calls; the page here sends no checkServer.
     expect(fake.calls.map((c) => c.method)).not.toContain("checkServer");
+  });
+
+  it("the Private box is off, with the reason, while Caido has no project", async () => {
+    const fake = new FakeSdk();
+    fake.handlers.snapshot = () => snapshot({ project: NO_PROJECT_DTO });
+    const { w } = await footer(fake);
+    const box = w.find<HTMLInputElement>("#hr-private");
+    expect(box.element.disabled).toBe(true);
+    expect(w.find("label[for=hr-private]").attributes("title")).toBe(
+      NO_PROJECT_HINT,
+    );
+    expect(w.find(`[title="${NO_PROJECT_HINT}"]`).exists()).toBe(true);
   });
 
   it("thePrivateTipNamesTheServerOfTheServerUrl", async () => {

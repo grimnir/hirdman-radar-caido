@@ -56,6 +56,18 @@ describe("messageOf", () => {
     ).toBe("It threw an error: RPC function 'b' threw an error: x");
   });
 
+  it("strips async and native frames, and keeps the text when nothing else is left", () => {
+    expect(
+      messageOf(
+        new Error(
+          "RPC function 'f' threw an error: Oops. at async run (plugin:1:2) at fn (native)",
+        ),
+      ),
+    ).toBe("Oops.");
+    const bare = "RPC function 'f' threw an error: at here (plugin:1:2)";
+    expect(messageOf(new Error(bare))).toBe(bare);
+  });
+
   it("handles the owner's exact string", () => {
     expect(messageOf(new Error(OWNER))).not.toContain("RPC");
   });

@@ -1,8 +1,14 @@
 /* eslint-disable compat/compat -- tests run in Node */
-import type { Snapshot } from "shared";
+import { PRIVATE_HINT } from "core";
+import type { ProjectDto, Snapshot } from "shared";
 import { describe, expect, it } from "vitest";
 
-import { useRadarState } from "../src/state/radar-state";
+import {
+  blockedReason,
+  useRadarState,
+  withoutProject,
+} from "../src/state/radar-state";
+import { NO_PROJECT_HINT } from "../src/texts";
 
 import {
   FakeSdk,
@@ -229,5 +235,38 @@ describe("useRadarState", () => {
     radar.openSettings();
     expect(radar.state.view).toBe("settings");
     expect(fake.goTo).toEqual(["/hirdman-radar"]);
+  });
+});
+
+describe("withoutProject and blockedReason", () => {
+  const none: ProjectDto = {
+    private: false,
+    loadFailed: false,
+    savingFails: false,
+    privateSaveFailed: false,
+    switchLoadFailed: false,
+  };
+  it("a project missing from a loaded page is no project; before the load it is not", () => {
+    expect(withoutProject({ loaded: true, project: none })).toBe(true);
+    expect(withoutProject({ loaded: false, project: none })).toBe(false);
+    expect(withoutProject({ loaded: true, project: project() })).toBe(false);
+  });
+
+  it("no project is named before Private, and an open project is not blocked", () => {
+    expect(blockedReason({ loaded: true, private: false, project: none })).toBe(
+      NO_PROJECT_HINT,
+    );
+    expect(blockedReason({ loaded: true, private: true, project: none })).toBe(
+      NO_PROJECT_HINT,
+    );
+    expect(
+      blockedReason({ loaded: true, private: true, project: project() }),
+    ).toBe(PRIVATE_HINT);
+    expect(
+      blockedReason({ loaded: false, private: false, project: none }),
+    ).toBeUndefined();
+    expect(
+      blockedReason({ loaded: true, private: false, project: project() }),
+    ).toBeUndefined();
   });
 });

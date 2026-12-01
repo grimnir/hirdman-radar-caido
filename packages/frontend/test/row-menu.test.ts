@@ -33,7 +33,12 @@ import {
 import ResultsTable from "../src/components/ResultsTable.vue";
 import { menuEntries } from "../src/components/row-menu";
 import { type Radar, useRadarState } from "../src/state/radar-state";
-import { REPLAY_TIP, replayLine, SEND_FILES } from "../src/texts";
+import {
+  NO_PROJECT_HINT,
+  REPLAY_TIP,
+  replayLine,
+  SEND_FILES,
+} from "../src/texts";
 
 import {
   FakeSdk,
@@ -241,6 +246,31 @@ describe("the row menu", () => {
     });
     expect(by("triage")?.label).toBe("Triage status of 3 hosts...");
     expect(entries({ selected: [] }).every((e) => !e.enabled)).toBe(true);
+  });
+
+  it("no project turns the items that send off with that reason", () => {
+    const sel = [
+      {
+        host: "a.example.com",
+        result: hostResult({
+          host: "a.example.com",
+          domain: D,
+          status: "CHECKED",
+        }),
+      },
+    ] as unknown as RowView[];
+    const e = menuEntries({
+      selected: sel,
+      failed: ["f.example.com"],
+      private: false,
+      noProject: true,
+      limits: undefined,
+    });
+    for (const id of ["check", "check-top", "check-again", "recheck-failed"]) {
+      const x = e.find((y) => y.id === id);
+      expect([x?.enabled, x?.tip], id).toEqual([false, NO_PROJECT_HINT]);
+    }
+    expect(e.find((y) => y.id === "triage")?.enabled).toBe(true);
   });
 
   it("Private turns the items that send off, with the reason, and keeps the others", () => {
