@@ -44,5 +44,7 @@ in the store entry. A zip you install by hand is not checked, so check it first.
 The public key:
 
 ```
-PUBLIC KEY: added with the first release
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAvnce1WkN5vm2BGm+LdciMhC+56pOuO/tjuDsIfAnftA=
+-----END PUBLIC KEY-----
 ```
