@@ -1126,24 +1126,36 @@ describe("the splitter between the table and the details", () => {
       .findAll("[data-split] [data-pc-name='splitterpanel']")
       .map((p) => (p.element as HTMLElement).style.flexBasis);
 
-  it("is made again once for the first real height, not when the page comes back", async () => {
+  it("moves the divider with the window until the user drags it, and then keeps it", async () => {
     const { w } = await table([rowOf("a.example.com")]);
-    const before = w.find("[data-split]").element;
+    const el = w.find("[data-split]").element;
     height = 800;
     tell();
     await settle();
-    const started = w.find("[data-split]").element;
     // 280 px of 800 px for the details, the rest for the table.
-    expect(started).not.toBe(before);
     expect(basis(w)[1]).toContain("35%");
-    // Leaving the page reports 0, coming back a height: nothing is made again or reset.
+    // Leaving the page reports 0 and coming back a taller window: the same Splitter, a new share.
     height = 0;
     tell();
     await settle();
-    height = 900;
+    height = 1000;
     tell();
     await settle();
-    expect(w.find("[data-split]").element).toBe(started);
-    expect(basis(w)[1]).toContain("35%");
+    expect(w.find("[data-split]").element).toBe(el);
+    expect(basis(w)[1]).toContain("28%");
+    expect(basis(w)[0]).toContain("72%");
+    // The notice opens and the box shrinks: still the table's share.
+    height = 700;
+    tell();
+    await settle();
+    expect(basis(w)[1]).toContain("40%");
+    // The user drags: their position stays when the window changes.
+    await w.findComponent({ name: "Splitter" }).vm.$emit("resizestart", {});
+    const kept = basis(w);
+    height = 1200;
+    tell();
+    await settle();
+    expect(basis(w)).toEqual(kept);
+    expect(w.find("[data-split]").element).toBe(el);
   });
 });

@@ -287,27 +287,43 @@ const outOfScopeCount = computed(() =>
 // their minimum, about DETAILS_LINES lines, so the table gets the rest; the minimum is a share of the height, so it is
 // worked out from the height the box has now.
 const DETAILS_MIN_PX = 280;
+// A whole percent that holds the pixels; the epsilon keeps 280 of 1000 at 28, not 29.
+const pct = (px: number, of: number): number =>
+  Math.ceil((px / of) * 100 - 1e-9);
 const splitHeight = ref(0);
 const detailsMin = computed(() =>
   splitHeight.value === 0
     ? 30
-    : Math.min(60, Math.ceil((DETAILS_MIN_PX / splitHeight.value) * 100)),
+    : Math.min(60, pct(DETAILS_MIN_PX, splitHeight.value)),
 );
 // The table keeps its header, about three rows and the "not checked yet" line.
 const TABLE_MIN_PX = 170;
 const tableMin = computed(() =>
   splitHeight.value === 0
     ? 15
-    : Math.max(
-        15,
-        Math.min(40, Math.ceil((TABLE_MIN_PX / splitHeight.value) * 100)),
-      ),
+    : Math.max(15, Math.min(40, pct(TABLE_MIN_PX, splitHeight.value))),
 );
-const detailsStart = ref(30);
-// The page reports a height of 0 while it is not on screen; only a real height counts, and only the first sets the start.
-let measured = false;
-// The first measure sets the start sizes, which a Splitter reads once, so it is made again then.
-const splitKey = ref(0);
+// The sizes a Splitter starts with, before the first measure. The Splitter takes its panels' sizes from their
+// flex-basis, which is set on the elements, so the share is moved there (no new Splitter) while the user has not
+// dragged the divider; after that their position stays.
+const GUTTER = 8;
+let dragged = false;
+const onDragStart = (): void => {
+  dragged = true;
+};
+const placeDivider = (): void => {
+  if (dragged) return;
+  const panels = splitBox.value?.querySelectorAll<HTMLElement>(
+    "[data-split] > [data-pc-name='splitterpanel']",
+  );
+  if (panels === undefined || panels.length !== 2) return;
+  const details = detailsMin.value;
+  const basis = (pct: number): string => `calc(${pct}% - ${GUTTER}px)`;
+  const table = panels[0];
+  const rest = panels[1];
+  if (table !== undefined) table.style.flexBasis = basis(100 - details);
+  if (rest !== undefined) rest.style.flexBasis = basis(details);
+};
 let splitWatch: ResizeObserver | undefined;
 
 // The table's own background decides the risk colours, as Burp reads Table.background.
@@ -408,11 +424,7 @@ onMounted(() => {
       const height = splitBox.value?.clientHeight ?? 0;
       if (height === 0) return;
       splitHeight.value = height;
-      if (!measured) {
-        measured = true;
-        detailsStart.value = detailsMin.value;
-        splitKey.value++;
-      }
+      placeDivider();
     });
     splitWatch.observe(splitBox.value);
   }
@@ -533,14 +545,14 @@ defineExpose({
     </p>
     <div ref="splitBox" class="min-h-0 flex-1">
       <Splitter
-        :key="splitKey"
         layout="vertical"
-        :gutter-size="8"
+        :gutter-size="GUTTER"
         data-split
         class="h-full"
+        @resizestart="onDragStart"
       >
         <SplitterPanel
-          :size="100 - detailsStart"
+          :size="70"
           :min-size="tableMin"
           class="flex min-h-0 flex-col gap-1"
         >
@@ -687,11 +699,7 @@ defineExpose({
             />
           </div>
         </SplitterPanel>
-        <SplitterPanel
-          :size="detailsStart"
-          :min-size="detailsMin"
-          class="min-h-0"
-        >
+        <SplitterPanel :size="30" :min-size="detailsMin" class="min-h-0">
           <slot name="details" />
         </SplitterPanel>
       </Splitter>
