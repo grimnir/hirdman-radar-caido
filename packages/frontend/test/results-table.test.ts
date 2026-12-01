@@ -1126,6 +1126,40 @@ describe("the splitter between the table and the details", () => {
       .findAll("[data-split] [data-pc-name='splitterpanel']")
       .map((p) => (p.element as HTMLElement).style.flexBasis);
 
+  it("puts the table's scroll back when the page comes back, unless the user scrolled since", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) =>
+      rowOf(`h${i}.example.com`),
+    );
+    const { w } = await table(rows);
+    const el = w.find(".p-virtualscroller").element as HTMLElement;
+    height = 800;
+    tell();
+    await settle();
+    el.scrollTop = 120;
+    el.scrollLeft = 50;
+    el.dispatchEvent(new Event("scroll"));
+    // Leaving the page: the detached scroller is zeroed.
+    height = 0;
+    tell();
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+    el.dispatchEvent(new Event("scroll"));
+    await settle();
+    // Coming back.
+    height = 800;
+    tell();
+    await settle();
+    expect(el.scrollTop).toBe(120);
+    expect(el.scrollLeft).toBe(50);
+    // The user scrolls after returning: a later resize does not put the old position back.
+    el.scrollTop = 300;
+    el.dispatchEvent(new Event("scroll"));
+    height = 900;
+    tell();
+    await settle();
+    expect(el.scrollTop).toBe(300);
+  });
+
   it("moves the divider with the window until the user drags it, and then keeps it", async () => {
     const { w } = await table([rowOf("a.example.com")]);
     const el = w.find("[data-split]").element;

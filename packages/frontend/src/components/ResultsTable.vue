@@ -327,6 +327,29 @@ const placeDivider = (): void => {
 };
 let splitWatch: ResizeObserver | undefined;
 
+// Caido detaches the page when the user leaves it, and the browser zeroes the scroll of a detached scroller. The
+// scroll is kept while the page is shown and put back when it is shown again, unless the user has scrolled since.
+const scroller = (): HTMLElement | undefined =>
+  tableBox.value?.querySelector<HTMLElement>(".p-virtualscroller") ?? undefined;
+const savedScroll = { top: 0, left: 0 };
+let pageHidden = false;
+let scrolledSince = false;
+const onTableScroll = (): void => {
+  const el = scroller();
+  if (el === undefined || pageHidden) return;
+  // The scroll that restoring made is not the user's.
+  if (el.scrollTop !== savedScroll.top || el.scrollLeft !== savedScroll.left)
+    scrolledSince = true;
+  savedScroll.top = el.scrollTop;
+  savedScroll.left = el.scrollLeft;
+};
+const restoreScroll = (): void => {
+  const el = scroller();
+  if (el === undefined || scrolledSince) return;
+  el.scrollTop = savedScroll.top;
+  el.scrollLeft = savedScroll.left;
+};
+
 // The table's own background decides the risk colours, as Burp reads Table.background.
 const background = ref<Rgb>(FALLBACK_BACKGROUND);
 const readBackground = (): void => {
@@ -435,9 +458,20 @@ onMounted(() => {
   if (typeof ResizeObserver === "function" && splitBox.value !== undefined) {
     splitWatch = new ResizeObserver(() => {
       const height = splitBox.value?.clientHeight ?? 0;
-      if (height === 0) return;
+      if (height === 0) {
+        pageHidden = true;
+        return;
+      }
       splitHeight.value = height;
       placeDivider();
+      if (pageHidden) {
+        pageHidden = false;
+        scrolledSince = false;
+        void nextTick(restoreScroll);
+        // The virtual scroller sizes itself after the page is back, so the position is put once more then.
+        if (typeof requestAnimationFrame === "function")
+          requestAnimationFrame(restoreScroll);
+      }
     });
     splitWatch.observe(splitBox.value);
   }
@@ -636,6 +670,7 @@ defineExpose({
             tabindex="-1"
             class="min-h-0 flex-1"
             @keydown="onTableKey"
+            @scroll.capture="onTableScroll"
           >
             <DataTable
               v-model:selection="tableSelection"
