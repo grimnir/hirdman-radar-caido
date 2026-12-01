@@ -307,6 +307,7 @@ const tableMin = computed(() =>
 // flex-basis, which is set on the elements, so the share is moved there (no new Splitter) while the user has not
 // dragged the divider; after that their position stays.
 const GUTTER = 8;
+const DIVIDER_LABEL = "Resize the table and details";
 let dragged = false;
 const onDragStart = (): void => {
   dragged = true;
@@ -548,6 +549,7 @@ defineExpose({
         layout="vertical"
         :gutter-size="GUTTER"
         data-split
+        :pt="{ gutterHandle: { 'aria-label': DIVIDER_LABEL } }"
         class="h-full"
         @resizestart="onDragStart"
       >

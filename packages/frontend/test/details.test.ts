@@ -500,6 +500,12 @@ describe("RadarPage, the table and the details together", () => {
     expect(w.find("[data-split] [data-pc-section='gutter']").exists()).toBe(
       true,
     );
+    // The handle the keyboard reaches has a name.
+    expect(
+      w
+        .find("[data-split] [data-pc-section='gutterhandle']")
+        .attributes("aria-label"),
+    ).toBe("Resize the table and details");
   });
 
   it("Enter in the table moves the keyboard to the details, and Escape back", async () => {
