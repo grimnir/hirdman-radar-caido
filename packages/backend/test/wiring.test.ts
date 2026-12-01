@@ -939,6 +939,13 @@ describe("backend wiring", () => {
     );
   });
 
+  it("ticking Private still works while Caido cannot say which project is open, for the last known project", async () => {
+    const w = await silentSwitchWorld();
+    w.fake.currentFails = true;
+    await w.fake.call("setPrivate", true);
+    expect((await w.repo.projectState(A)).private).toBe(true);
+  });
+
   it("a read of the open project that never answers counts as failed after 5 s", async () => {
     const w = await silentSwitchWorld();
     w.fake.currentHangs = true;

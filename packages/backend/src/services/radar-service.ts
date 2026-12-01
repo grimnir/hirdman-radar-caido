@@ -326,17 +326,31 @@ export class RadarService implements RadarApi {
    * and the page says so, and a tick stays on until the plugin is reloaded.
    */
   async setPrivate(on: boolean): Promise<void> {
-    const pd = await this.p.here();
+    const id = await this.privateTarget(on);
     try {
-      await this.p.switch.setPrivate(pd.id, on);
-      this.p.privateSaveFailed.delete(pd.id);
+      await this.p.switch.setPrivate(id, on);
+      this.p.privateSaveFailed.delete(id);
     } catch (e) {
-      this.p.privateSaveFailed.add(pd.id);
+      this.p.privateSaveFailed.add(id);
       this.p.log(PRIVATE_SAVE_FAILED, e);
       throw e;
     } finally {
       this.p.view.emitProject();
       this.p.status.watch();
+    }
+  }
+
+  /**
+   * The project the Private box is for. When Caido cannot say which project is open, ticking Private still counts for
+   * the last known one: turning Private on can never send more, and a job of that project keeps sending until it does.
+   */
+  private async privateTarget(on: boolean): Promise<string> {
+    try {
+      return (await this.p.here()).id;
+    } catch (e) {
+      const known = this.p.current?.id;
+      if (on && known !== undefined) return known;
+      throw e;
     }
   }
 
