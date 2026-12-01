@@ -16,6 +16,7 @@
     "@caido-community/dev": "0.1.7",
     "@caido/eslint-config": "0.10.0",
     "@caido/tailwindcss": "0.0.1",
+    "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "5.2.1",
     "@vue/test-utils": "2.6.0",
     "eslint": "9.29.0",
