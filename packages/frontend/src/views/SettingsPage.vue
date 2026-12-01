@@ -14,7 +14,7 @@ import Checkbox from "primevue/checkbox";
 import InputNumber from "primevue/inputnumber";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 
 import type { Radar } from "@/state/radar-state";
 import { SETTINGS_LOAD_FAILED } from "@/texts";
@@ -33,6 +33,13 @@ const LEVELS = LOWEST_LEVELS.map((l) => ({ label: riskLabel(l), value: l }));
 const idOf = (k: keyof Options): string => `hr-setting-${k}`;
 const isFlag = (k: keyof Options): k is Flag =>
   typeof DEFAULT_OPTIONS[k] === "boolean";
+
+// Another Caido window may have changed the settings since the snapshot: the page shows what is saved now.
+onMounted(() => {
+  void radar.attempt("The settings could not be read again", async () => {
+    s.options = await radar.sdk.backend.getOptions();
+  });
+});
 
 const save = (o: Partial<Options>): void => {
   void radar.setOptions(o);

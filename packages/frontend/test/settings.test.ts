@@ -68,6 +68,22 @@ describe("SettingsPage", () => {
     expect(attempts.element.value).toBe("7");
   });
 
+  it("reads the settings again when the page opens, as another window may have changed them", async () => {
+    const fake = new FakeSdk();
+    const radar = await radarOf(fake);
+    expect(radar.state.options.serverUrl).toBe(DEFAULT_OPTIONS.serverUrl);
+    fake.handlers.getOptions = () => ({
+      ...DEFAULT_OPTIONS,
+      serverUrl: "http://127.0.0.1:9000",
+    });
+    const w = show(SettingsPage, radar);
+    await settle();
+    expect(fake.argsOf("getOptions")).toHaveLength(1);
+    expect(
+      w.find<HTMLInputElement>("#hr-setting-serverUrl").element.value,
+    ).toBe("http://127.0.0.1:9000");
+  });
+
   it("a ticked box saves only that setting", async () => {
     const fake = new FakeSdk();
     fake.handlers.setOptions = (o) => ({ ...DEFAULT_OPTIONS, ...o });
@@ -128,9 +144,12 @@ describe("SettingsPage", () => {
     fake.handlers.getOptions = () => inForce;
     const radar = await radarOf(fake);
     const w = show(SettingsPage, radar);
+    await settle();
+    // One read when the page opens, one after the refused save.
+    expect(fake.argsOf("getOptions")).toHaveLength(1);
     await w.find("#hr-setting-highlight").setValue(true);
     await settle();
-    expect(fake.argsOf("getOptions")).toHaveLength(1);
+    expect(fake.argsOf("getOptions")).toHaveLength(2);
     expect(radar.state.options.highlight).toBe(true);
     expect(
       (w.find("#hr-setting-highlight").element as HTMLInputElement).checked,
