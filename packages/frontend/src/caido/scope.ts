@@ -14,8 +14,26 @@ export function followScope(radar: Radar): { stop(): void } {
   // Caido announced that the project closed and none has opened since: the page state still holds the old id until
   // the backend reports the next one, so this says there is no project for as long as that lasts.
   let closed = false;
+  // An event without an id is also all Caido says at start-up in some runs, with none after it, so the flag cannot
+  // stay on its word: a scope change while it is set asks the backend what project is open, and sends if one is.
+  let asking = false;
+  const recheck = (): void => {
+    if (asking) return;
+    asking = true;
+    void radar.reload().then(() => {
+      asking = false;
+      if (!closed || radar.state.project.projectId === undefined) return;
+      closed = false;
+      sentFor = radar.state.project.projectId;
+      send(current());
+    });
+  };
   const send = (scopeId: string | undefined): void => {
-    if (closed || radar.state.project.projectId === undefined) return;
+    if (closed) {
+      recheck();
+      return;
+    }
+    if (radar.state.project.projectId === undefined) return;
     void radar.attempt("Caido's scope could not be passed on", () =>
       sdk.backend.setScope(scopeId),
     );

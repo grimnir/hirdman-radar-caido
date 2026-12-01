@@ -633,16 +633,36 @@ describe("the scope follows Caido", () => {
     fake.scope = { id: "scope-1" };
     await setup([], {}, fake);
     const before = fake.argsOf("setScope").length;
+    // The backend knows the project closed: its snapshot shows none.
+    fake.handlers.snapshot = () =>
+      snapshot({ project: project({ projectId: undefined }) });
     fake.changeProject(undefined);
     fake.changeScope("scope-2");
     await settle();
     expect(fake.argsOf("setScope")).toHaveLength(before);
     expect(fake.toasts).toEqual([]);
+    fake.handlers.snapshot = () => snapshot();
     // The same project opening again is sent for, as a new one is.
     fake.changeProject(PROJECT_A);
     await settle();
     expect(fake.argsOf("setScope").at(-1)).toEqual(["scope-2"]);
     expect(fake.argsOf("setScope")).toHaveLength(before + 1);
+  });
+
+  it("an id-less project event at start-up, with a project open, does not stop the scope", async () => {
+    const fake = new FakeSdk();
+    fake.scope = { id: "scope-1" };
+    await setup([], {}, fake);
+    const before = fake.argsOf("setScope").length;
+    // Caido's only word is "closed", but the backend still shows the open project.
+    fake.changeProject(undefined);
+    fake.changeScope("scope-2");
+    await settle();
+    expect(fake.argsOf("setScope")).toHaveLength(before + 1);
+    expect(fake.argsOf("setScope").at(-1)).toEqual(["scope-2"]);
+    fake.changeScope("scope-3");
+    await settle();
+    expect(fake.argsOf("setScope").at(-1)).toEqual(["scope-3"]);
   });
 
   it("a project the first snapshot shows gets the scope once, even when it arrives after the start", async () => {
