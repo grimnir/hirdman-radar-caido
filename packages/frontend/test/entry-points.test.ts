@@ -538,6 +538,8 @@ describe("Check in-scope hosts, ScopeCheckButtonTest", () => {
   });
 });
 
+const PROJECT_B = "22222222-2222-4222-8222-222222222222";
+
 describe("the scope follows Caido", () => {
   it("scope change reaches the backend", async () => {
     const fake = new FakeSdk();
@@ -601,6 +603,46 @@ describe("the scope follows Caido", () => {
     fake.changeProject(PROJECT_A);
     await settle();
     expect(fake.argsOf("setScope")).toEqual([["scope-2"]]);
+  });
+
+  it("a project switch sends the scope once, whether the page state or Caido's event comes first", async () => {
+    const fake = new FakeSdk();
+    fake.scope = { id: "scope-1" };
+    // The backend shows the project that is open, as the real one does.
+    let open = PROJECT_A;
+    const s = await setup([], {}, fake);
+    fake.handlers.snapshot = () =>
+      snapshot({ project: project({ projectId: open }) });
+    const before = fake.argsOf("setScope").length;
+    // The backend's own report moves the page state to B first; Caido's event follows.
+    open = PROJECT_B;
+    s.radar.state.project = { ...s.radar.state.project, projectId: PROJECT_B };
+    await settle();
+    fake.changeProject(PROJECT_B);
+    await settle();
+    expect(fake.argsOf("setScope")).toHaveLength(before + 1);
+    // And the other way round: Caido's event first, the page state after.
+    open = PROJECT_A;
+    fake.changeProject(PROJECT_A);
+    await settle();
+    expect(fake.argsOf("setScope")).toHaveLength(before + 2);
+  });
+
+  it("after the project closes a scope change sends nothing and shows no toast, and the project that opens again gets the scope", async () => {
+    const fake = new FakeSdk();
+    fake.scope = { id: "scope-1" };
+    await setup([], {}, fake);
+    const before = fake.argsOf("setScope").length;
+    fake.changeProject(undefined);
+    fake.changeScope("scope-2");
+    await settle();
+    expect(fake.argsOf("setScope")).toHaveLength(before);
+    expect(fake.toasts).toEqual([]);
+    // The same project opening again is sent for, as a new one is.
+    fake.changeProject(PROJECT_A);
+    await settle();
+    expect(fake.argsOf("setScope").at(-1)).toEqual(["scope-2"]);
+    expect(fake.argsOf("setScope")).toHaveLength(before + 1);
   });
 
   it("a project the first snapshot shows gets the scope once, even when it arrives after the start", async () => {

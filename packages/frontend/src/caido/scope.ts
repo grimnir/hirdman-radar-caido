@@ -11,20 +11,24 @@ import { PAGE_PATH, type Radar } from "@/state/radar-state";
  */
 export function followScope(radar: Radar): { stop(): void } {
   const sdk = radar.sdk;
+  // Caido announced that the project closed and none has opened since: the page state still holds the old id until
+  // the backend reports the next one, so this says there is no project for as long as that lasts.
+  let closed = false;
   const send = (scopeId: string | undefined): void => {
-    if (radar.state.project.projectId === undefined) return;
+    if (closed || radar.state.project.projectId === undefined) return;
     void radar.attempt("Caido's scope could not be passed on", () =>
       sdk.backend.setScope(scopeId),
     );
   };
   const current = (): string | undefined => sdk.scopes.getCurrentScope()?.id;
   // The project the scope was last sent for, so a project the snapshot shows and Caido announced is sent once.
-  let sentFor = radar.state.project.projectId;
+  let sentFor: string | undefined = radar.state.project.projectId;
   send(current());
   const stopProject = watch(
     () => radar.state.project.projectId,
     (id) => {
       if (id === undefined || id === sentFor) return;
+      closed = false;
       sentFor = id;
       send(current());
     },
@@ -45,11 +49,18 @@ export function followScope(radar: Radar): { stop(): void } {
     }),
     sdk.projects.onCurrentProjectChange((e) => {
       // Caido tells first that the old project closed, without an id: only the one that opened counts.
-      if (e.projectId === undefined) return;
+      if (e.projectId === undefined) {
+        closed = true;
+        sentFor = undefined;
+        return;
+      }
+      closed = false;
+      // The project the snapshot already showed and the watch sent for is not sent for twice.
+      if (e.projectId === sentFor) return;
       const scope = current();
       // After a project switch Caido (0.60) may not report a scope picked later until its page is reloaded.
       radar.state.scopeNote = scope === undefined;
-      sentFor = radar.state.project.projectId;
+      sentFor = e.projectId;
       send(scope);
     }),
   ];

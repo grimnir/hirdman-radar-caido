@@ -140,7 +140,13 @@ function convert(text: string): Rgb | undefined {
     probe.clearRect(0, 0, 1, 1);
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
-    if (r === undefined || g === undefined || b === undefined || a === 0)
+    if (
+      r === undefined ||
+      g === undefined ||
+      b === undefined ||
+      a === undefined ||
+      a < 255
+    )
       return undefined;
     return { r, g, b };
   } catch {
@@ -149,19 +155,20 @@ function convert(text: string): Rgb | undefined {
 }
 
 /**
- * A computed CSS colour as RGB; undefined for anything else and for a transparent colour. Browsers give `rgb()` for
+ * A computed CSS colour as RGB; undefined for anything else and for a colour that is not fully opaque (the background
+ * then comes from the next ancestor). Browsers give `rgb()` for
  * plain colours but `color(srgb ...)`, `oklch()` and the like for what a theme builds with colour functions.
  */
 export function parseColor(text: string): Rgb | undefined {
   const t = text.trim();
   const m = COLOR.exec(t);
   if (m !== null) {
-    if (alphaOf(m[4]) === 0) return undefined;
+    if (alphaOf(m[4]) < 1) return undefined;
     return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
   }
   const c = SRGB.exec(t);
   if (c !== null) {
-    if (alphaOf(c[4]) === 0) return undefined;
+    if (alphaOf(c[4]) < 1) return undefined;
     const ch = (v: string | undefined): number =>
       Math.min(255, Math.round(Number(v) * 255));
     return { r: ch(c[1]), g: ch(c[2]), b: ch(c[3]) };

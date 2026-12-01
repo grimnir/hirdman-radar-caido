@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cellLook } from "../src/components/results-view";
 import {
+  backgroundOf,
   contrast,
   isDark,
   MIN_CONTRAST,
@@ -91,7 +92,7 @@ describe("RiskColors", () => {
 
   it("a computed colour is read as RGB and a transparent one is not a colour", () => {
     expect(parseColor("rgb(43, 43, 43)")).toEqual(rgb(0x2b2b2b));
-    expect(parseColor("rgba(43, 43, 43, 0.5)")).toEqual(rgb(0x2b2b2b));
+    expect(parseColor("rgba(43, 43, 43, 1)")).toEqual(rgb(0x2b2b2b));
     expect(parseColor("rgba(0, 0, 0, 0)")).toBeUndefined();
     expect(parseColor("transparent")).toBeUndefined();
     expect(parseColor("")).toBeUndefined();
@@ -104,8 +105,27 @@ describe("RiskColors", () => {
       b: 238,
     });
     expect(parseColor("color(srgb 1 1 1 / 0)")).toBeUndefined();
-    expect(parseColor("color(srgb 0 0 0 / 0.5)")).toEqual(BLACK);
+    expect(parseColor("color(srgb 0 0 0 / 1)")).toEqual(BLACK);
     expect(parseColor("rgb(10 20 30 / 0)")).toBeUndefined();
+  });
+});
+
+describe("a colour that is not fully opaque is not the background", () => {
+  it("any alpha below 1 is skipped, in rgb() and color(srgb ...)", () => {
+    expect(parseColor("rgba(43, 43, 43, 0.5)")).toBeUndefined();
+    expect(parseColor("rgb(43 43 43 / 10%)")).toBeUndefined();
+    expect(parseColor("color(srgb 0 0 0 / 0.5)")).toBeUndefined();
+  });
+
+  it("backgroundOf walks up past a faint overlay to the next ancestor", () => {
+    const outer = document.createElement("div");
+    const inner = document.createElement("div");
+    outer.style.backgroundColor = "rgb(10, 20, 30)";
+    inner.style.backgroundColor = "rgba(255, 255, 255, 0.1)";
+    outer.append(inner);
+    document.body.append(outer);
+    expect(backgroundOf(inner)).toEqual({ r: 10, g: 20, b: 30 });
+    outer.remove();
   });
 });
 
@@ -205,6 +225,13 @@ describe("the canvas conversion of colours the regexes do not know", () => {
     stubCanvas([37, 39, 45, 255], false);
     expect(
       (await fresh()).parseColor("oklch(0.2732 0.0115 271)"),
+    ).toBeUndefined();
+  });
+
+  it("an oklch colour with an alpha below 1 is skipped like a transparent one", async () => {
+    stubCanvas([37, 39, 45, 26]);
+    expect(
+      (await fresh()).parseColor("oklch(0.2732 0.0115 271 / 0.1)"),
     ).toBeUndefined();
   });
 
