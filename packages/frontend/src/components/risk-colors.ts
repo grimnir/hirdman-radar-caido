@@ -109,6 +109,18 @@ let probed = false;
  * where there is no canvas or the text is not a colour.
  */
 function viaCanvas(text: string): Rgb | undefined {
+  if (converted.has(text)) return converted.get(text);
+  const c = convert(text);
+  // Theme colours repeat on every read, so the answers are kept; the cache stays small.
+  if (converted.size >= CACHE_MAX) converted.clear();
+  converted.set(text, c);
+  return c;
+}
+
+const CACHE_MAX = 64;
+const converted = new Map<string, Rgb | undefined>();
+
+function convert(text: string): Rgb | undefined {
   try {
     if (!probed) {
       probed = true;

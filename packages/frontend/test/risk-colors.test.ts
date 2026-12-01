@@ -1,5 +1,5 @@
 import type { RowView } from "core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cellLook } from "../src/components/results-view";
 import {
@@ -127,9 +127,93 @@ describe("a fresh breach on a light and a dark table", () => {
     const washed = bgOf(cream);
     expect(isDark(washed)).toBe(false);
     expect(contrast(washed, cream)).toBeLessThan(1.3);
+    // The cell keeps the theme's text colour here; a dark one reads on the light wash.
+    const look = cellLook(fresh, "Latest breach", "ALL", cream);
+    expect(look.color).toBeUndefined();
+    expect(contrast(rgb(0x222222), washed)).toBeGreaterThanOrEqual(
+      MIN_CONTRAST,
+    );
+  });
+
+  it("a risk word on the light table is the light theme red and reads on it", () => {
+    const cream = rgb(0xfdf4ee);
+    const high = { ...fresh, risk: "HIGH" } as unknown as RowView;
+    const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(
+      String(cellLook(high, "Risk", "ALL", cream).color),
+    );
+    const text = { r: Number(m?.[1]), g: Number(m?.[2]), b: Number(m?.[3]) };
+    expect(text).toEqual(riskText("HIGH", false));
+    expect(contrast(text, cream)).toBeGreaterThanOrEqual(MIN_CONTRAST);
   });
 
   it("a dark background gets a dark wash", () => {
     expect(isDark(bgOf(DARK_BG))).toBe(true);
+  });
+});
+
+type RiskColors = {
+  parseColor: (text: string) => Rgb | undefined;
+};
+
+describe("the canvas conversion of colours the regexes do not know", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  /** A 2d context whose fillStyle keeps only valid text (a real one ignores what it cannot parse). */
+  function stubCanvas(pixel: number[], context: boolean = true): void {
+    let style = "#000000";
+    const ctx = {
+      get fillStyle() {
+        return style;
+      },
+      set fillStyle(v: string) {
+        if (v.startsWith("oklch(") || v.startsWith("#")) style = v;
+      },
+      clearRect: () => undefined,
+      fillRect: () => undefined,
+      getImageData: () => ({ data: pixel }),
+    };
+    vi.spyOn(document, "createElement").mockImplementation(
+      () => ({ getContext: () => (context ? ctx : null) }) as never,
+    );
+  }
+
+  const fresh = async (): Promise<RiskColors> => {
+    vi.resetModules();
+    return import("../src/components/risk-colors");
+  };
+
+  it("an oklch colour comes back as the canvas's pixel", async () => {
+    stubCanvas([37, 39, 45, 255]);
+    const m = await fresh();
+    expect(m.parseColor("oklch(0.2732 0.0115 271)")).toEqual({
+      r: 37,
+      g: 39,
+      b: 45,
+    });
+  });
+
+  it("text that is not a colour, a transparent pixel and a missing canvas give undefined", async () => {
+    stubCanvas([37, 39, 45, 255]);
+    expect((await fresh()).parseColor("nonsense")).toBeUndefined();
+    stubCanvas([37, 39, 45, 0]);
+    expect(
+      (await fresh()).parseColor("oklch(0.2732 0.0115 271)"),
+    ).toBeUndefined();
+    stubCanvas([37, 39, 45, 255], false);
+    expect(
+      (await fresh()).parseColor("oklch(0.2732 0.0115 271)"),
+    ).toBeUndefined();
+  });
+
+  it("the answer for a text is kept: the canvas is asked once", async () => {
+    stubCanvas([1, 2, 3, 255]);
+    const m = await fresh();
+    m.parseColor("oklch(0.5 0.01 100)");
+    m.parseColor("oklch(0.5 0.01 100)");
+    expect(document.createElement).toHaveBeenCalledTimes(1);
+    expect(m.parseColor("oklch(0.5 0.01 100)")).toEqual({ r: 1, g: 2, b: 3 });
   });
 });

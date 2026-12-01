@@ -300,7 +300,11 @@ let splitWatch: ResizeObserver | undefined;
 // The table's own background decides the risk colours, as Burp reads Table.background.
 const background = ref<Rgb>(FALLBACK_BACKGROUND);
 const readBackground = (): void => {
-  background.value = backgroundOf(root.value) ?? FALLBACK_BACKGROUND;
+  const next = backgroundOf(root.value) ?? FALLBACK_BACKGROUND;
+  const now = background.value;
+  // The same colour keeps the old object, so the cells are not drawn again for nothing.
+  if (next.r !== now.r || next.g !== now.g || next.b !== now.b)
+    background.value = next;
 };
 
 // The Host column is as wide as its longest name; the other columns as wide as their usual value.
