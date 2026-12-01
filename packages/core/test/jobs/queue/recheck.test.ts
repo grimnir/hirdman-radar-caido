@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 
 import { type Job, JobQueue, JobRunner } from "../../../src/index";
-import { check, done, page, rootCheck } from "../../fakes/fake-radar";
+import { check, done, hang, page, rootCheck } from "../../fakes/fake-radar";
 import { flush } from "../runner/harness";
 
 import { closeQueues, P, QueueHarness, until } from "./harness";
@@ -321,4 +321,52 @@ it("a check the user asks for in another project is not folded into a waiting jo
     q.submit("CHECK_HOSTS", undefined, ["x.a.example.com"], false, P),
   ).toBe(first);
   hold.release();
+});
+
+const askRecheck = (q: JobQueue, host: string, project: string): void =>
+  (
+    q as unknown as { scheduleRecheck(h: string[], p: string): void }
+  ).scheduleRecheck([host], project);
+
+it("a recheck that is running blocks a new one for the same hosts", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  const running = hang(
+    page(1, true, check("x.a.example.com", true), done(1, 0)),
+  );
+  t.radar.polls.push(running);
+  await t.manual.advance(DELAY);
+  await until(() => first.state === "RUNNING");
+  askRecheck(q, "x.a.example.com", P);
+  expect(rechecks(q)).toEqual([first]);
+  running.release();
+  await until(() => first.state === "DONE");
+});
+
+it("a failed recheck that is removed is not woken or reported by its late release", async () => {
+  const t = new QueueHarness("manual");
+  const reported: Job[] = [];
+  const q = t.queue({}, (j) => {
+    reported.push(j);
+  });
+  const first = await t.pendingRecheck(q);
+  first.update("FAILED", "Failed");
+  await rescanWithFailed(t, q, "x.a.example.com");
+  expect(q.jobs()).not.toContain(first);
+  const seen = reported.filter((j) => j === first).length;
+  // The old re-check's delay ends now; nothing about it is reported again, and it stays failed.
+  await t.manual.advance(DELAY);
+  await t.drain(q);
+  expect(reported.filter((j) => j === first)).toHaveLength(seen);
+  expect(first.state).toBe("FAILED");
+});
+
+it("a recheck that is retrying blocks a new one for the same hosts", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  first.update("RETRYING", "Retrying");
+  askRecheck(q, "x.a.example.com", P);
+  expect(rechecks(q)).toEqual([first]);
 });
