@@ -526,6 +526,26 @@ describe("the scope follows Caido", () => {
     ]);
   });
 
+  it("coming back to the plugin page asks the backend for the state again, once per visit", async () => {
+    const s = await setup();
+    const asked = (): number => s.fake.argsOf("snapshot").length;
+    const start = asked();
+    s.fake.changePage("/replay");
+    await settle();
+    expect(asked()).toBe(start);
+    s.fake.changePage(PAGE_PATH);
+    await settle();
+    expect(asked()).toBe(start + 1);
+    // Caido repeats the page it already shows: nothing new.
+    s.fake.changePage(PAGE_PATH);
+    await settle();
+    expect(asked()).toBe(start + 1);
+    s.fake.changePage("/replay");
+    s.fake.changePage(PAGE_PATH);
+    await settle();
+    expect(asked()).toBe(start + 2);
+  });
+
   it("the scope of the project that opens is sent again", async () => {
     const fake = new FakeSdk();
     await setup([], {}, fake);
