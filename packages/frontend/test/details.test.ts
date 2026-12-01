@@ -491,6 +491,17 @@ describe("RadarPage, the table and the details together", () => {
     expect(text(w)).toContain("a.example.com");
   });
 
+  it("the table and the details sit in two panels of a draggable splitter, the table first", async () => {
+    const { w } = await page([rowOf("a.example.com")]);
+    const panels = w.findAll("[data-split] [data-pc-name='splitterpanel']");
+    expect(panels).toHaveLength(2);
+    expect(panels[0]?.find("[data-table]").exists()).toBe(true);
+    expect(panels[1]?.find("[data-details]").exists()).toBe(true);
+    expect(w.find("[data-split] [data-pc-section='gutter']").exists()).toBe(
+      true,
+    );
+  });
+
   it("Enter in the table moves the keyboard to the details, and Escape back", async () => {
     const { w } = await page([rowOf("a.example.com", { stealer: 3 })]);
     await w.find("tbody tr[role=row]").trigger("click");

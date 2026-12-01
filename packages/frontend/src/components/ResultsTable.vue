@@ -24,6 +24,8 @@ import Column from "primevue/column";
 import DataTable from "primevue/datatable";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
+import Splitter from "primevue/splitter";
+import SplitterPanel from "primevue/splitterpanel";
 import {
   computed,
   nextTick,
@@ -79,6 +81,7 @@ const emit = defineEmits<{
 }>();
 
 const root = ref<HTMLElement>();
+const splitBox = ref<HTMLElement>();
 const search = ref<{ $el: HTMLInputElement }>();
 const tableBox = ref<HTMLElement>();
 
@@ -279,6 +282,21 @@ const outOfScopeCount = computed(() =>
     : 0,
 );
 
+// The table and the details share the space under the filters with a divider the user drags. The details start at
+// their minimum, about DETAILS_LINES lines, so the table gets the rest; the minimum is a share of the height, so it is
+// worked out from the height the box has now.
+const DETAILS_MIN_PX = 280;
+const splitHeight = ref(0);
+const detailsMin = computed(() =>
+  splitHeight.value === 0
+    ? 30
+    : Math.min(60, Math.ceil((DETAILS_MIN_PX / splitHeight.value) * 100)),
+);
+const detailsStart = ref(30);
+// The first measure sets the start sizes, which a Splitter reads once, so it is made again then.
+const splitKey = ref(0);
+let splitWatch: ResizeObserver | undefined;
+
 // The table's own background decides the risk colours, as Burp reads Table.background.
 const background = ref<Rgb>(FALLBACK_BACKGROUND);
 const readBackground = (): void => {
@@ -359,6 +377,17 @@ const onKey = (e: KeyboardEvent): void => {
 let themeWatch: MutationObserver | undefined;
 onMounted(() => {
   document.addEventListener("keydown", onKey);
+  if (typeof ResizeObserver === "function" && splitBox.value !== undefined) {
+    splitWatch = new ResizeObserver(() => {
+      const first = splitHeight.value === 0;
+      splitHeight.value = splitBox.value?.clientHeight ?? 0;
+      if (first && splitHeight.value > 0) {
+        detailsStart.value = detailsMin.value;
+        splitKey.value++;
+      }
+    });
+    splitWatch.observe(splitBox.value);
+  }
   readBackground();
   fitHost();
   if (typeof MutationObserver === "function") {
@@ -372,6 +401,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => {
+  splitWatch?.disconnect();
   themeWatch?.disconnect();
   document.removeEventListener("keydown", onKey);
 });
@@ -473,140 +503,169 @@ defineExpose({
         {{ OPEN_SETTINGS }}
       </button>
     </p>
-    <div
-      v-if="empty !== undefined"
-      data-empty
-      class="flex flex-col items-start gap-2 p-6"
-    >
-      <p data-empty-text>{{ empty }}</p>
-      <Button
-        v-if="s.domain !== undefined && domainRows.length > 0"
-        data-show-all
-        :label="SHOW_ALL"
-        size="small"
-        @click="showAll"
-      />
-    </div>
-    <div
-      v-else-if="s.domain === undefined"
-      data-overview
-      class="min-h-0 flex-1"
-      :title="OVERVIEW_TIP"
-    >
-      <DataTable
-        v-model:selection="overviewPicked"
-        :value="overviewRows"
-        data-key="domain"
-        selection-mode="single"
-        scrollable
-        scroll-height="flex"
-        removable-sort
-        size="small"
-        @row-dblclick="openDomain($event.data.domain)"
-        @keydown.enter="openPicked"
+    <div ref="splitBox" class="min-h-0 flex-1">
+      <Splitter
+        :key="splitKey"
+        layout="vertical"
+        :gutter-size="8"
+        data-split
+        class="h-full"
       >
-        <Column
-          v-for="c in OVERVIEW_COLUMNS"
-          :key="c"
-          :field="c"
-          sortable
-          :sort-field="overviewSort(c)"
+        <SplitterPanel
+          :size="100 - detailsStart"
+          :min-size="15"
+          class="flex min-h-0 flex-col gap-1"
         >
-          <template #header>
-            <span>{{ c }}</span>
-          </template>
-          <template #body="{ data }">
-            <!-- The domain risk is the server's word: a value that looks like markup is text. -->
-            <span
-              :data-col="c"
-              :class="
-                c === 'Domain' || c === 'Domain risk' || c === 'Last check'
-                  ? ''
-                  : 'block text-right'
-              "
-              >{{ overviewCell(data, c) }}</span
+          <div
+            v-if="empty !== undefined"
+            data-empty
+            class="flex flex-col items-start gap-2 p-6"
+          >
+            <p data-empty-text>{{ empty }}</p>
+            <Button
+              v-if="s.domain !== undefined && domainRows.length > 0"
+              data-show-all
+              :label="SHOW_ALL"
+              size="small"
+              @click="showAll"
+            />
+          </div>
+          <div
+            v-else-if="s.domain === undefined"
+            data-overview
+            class="min-h-0 flex-1"
+            :title="OVERVIEW_TIP"
+          >
+            <DataTable
+              v-model:selection="overviewPicked"
+              :value="overviewRows"
+              data-key="domain"
+              selection-mode="single"
+              scrollable
+              scroll-height="flex"
+              removable-sort
+              size="small"
+              @row-dblclick="openDomain($event.data.domain)"
+              @keydown.enter="openPicked"
             >
-          </template>
-        </Column>
-      </DataTable>
-    </div>
-    <div
-      v-else
-      ref="tableBox"
-      data-table
-      tabindex="-1"
-      class="min-h-0 flex-1"
-      @keydown="onTableKey"
-    >
-      <DataTable
-        v-model:selection="tableSelection"
-        :value="shown"
-        data-key="host"
-        lazy
-        scrollable
-        scroll-height="flex"
-        :virtual-scroller-options="{ itemSize: ROW_HEIGHT }"
-        selection-mode="multiple"
-        :meta-key-selection="true"
-        removable-sort
-        :sort-field="sortKey?.column"
-        :sort-order="sortKey?.order"
-        resizable-columns
-        column-resize-mode="expand"
-        size="small"
-        :row-class="() => 'h-7'"
-        context-menu
-        @sort="onSort"
-        @row-contextmenu="onContext"
-        @column-resize-end="hostFit.drag()"
-      >
-        <Column
-          v-for="c in COLUMNS"
-          :key="c"
-          :field="c"
-          sortable
-          :style="columnStyle(c)"
+              <Column
+                v-for="c in OVERVIEW_COLUMNS"
+                :key="c"
+                :field="c"
+                sortable
+                :sort-field="overviewSort(c)"
+              >
+                <template #header>
+                  <span>{{ c }}</span>
+                </template>
+                <template #body="{ data }">
+                  <!-- The domain risk is the server's word: a value that looks like markup is text. -->
+                  <span
+                    :data-col="c"
+                    :class="
+                      c === 'Domain' ||
+                      c === 'Domain risk' ||
+                      c === 'Last check'
+                        ? ''
+                        : 'block text-right'
+                    "
+                    >{{ overviewCell(data, c) }}</span
+                  >
+                </template>
+              </Column>
+            </DataTable>
+          </div>
+          <div
+            v-else
+            ref="tableBox"
+            data-table
+            tabindex="-1"
+            class="min-h-0 flex-1"
+            @keydown="onTableKey"
+          >
+            <DataTable
+              v-model:selection="tableSelection"
+              :value="shown"
+              data-key="host"
+              lazy
+              scrollable
+              scroll-height="flex"
+              :virtual-scroller-options="{ itemSize: ROW_HEIGHT }"
+              selection-mode="multiple"
+              :meta-key-selection="true"
+              removable-sort
+              :sort-field="sortKey?.column"
+              :sort-order="sortKey?.order"
+              resizable-columns
+              column-resize-mode="expand"
+              size="small"
+              :row-class="() => 'h-7'"
+              context-menu
+              @sort="onSort"
+              @row-contextmenu="onContext"
+              @column-resize-end="hostFit.drag()"
+            >
+              <Column
+                v-for="c in COLUMNS"
+                :key="c"
+                :field="c"
+                sortable
+                :style="columnStyle(c)"
+              >
+                <template #header>
+                  <span data-header :title="HEADER_TIPS[c]">{{ c }}</span>
+                </template>
+                <template #body="{ data }">
+                  <!-- Server text only ever goes in as text. -->
+                  <span
+                    :data-col="c"
+                    :title="data.tooltip[c]"
+                    :class="[
+                      'block truncate',
+                      COUNT_COLUMNS.has(c) ? 'text-right' : '',
+                    ]"
+                    :style="shownLook(data, c)"
+                    >{{ shownCell(c, data.cells[c]) }}</span
+                  >
+                </template>
+              </Column>
+            </DataTable>
+          </div>
+          <div
+            v-if="rest !== undefined"
+            data-rest
+            class="flex items-center gap-2"
+          >
+            <span class="min-w-0 flex-1">{{
+              restLine(rest.hosts.length, rest.domain)
+            }}</span>
+            <Button
+              v-if="offerImportant"
+              data-check-important
+              :label="importantText(importantN)"
+              :disabled="blockedReason(s) !== undefined || busy"
+              :title="blockedReason(s)"
+              size="small"
+              @click="checkImportant"
+            />
+            <Button
+              data-check-rest
+              :label="CHECK_THEM"
+              :disabled="blockedReason(s) !== undefined || busy"
+              :title="blockedReason(s)"
+              size="small"
+              @click="checkThem"
+            />
+          </div>
+        </SplitterPanel>
+        <SplitterPanel
+          :size="detailsStart"
+          :min-size="detailsMin"
+          class="min-h-0"
         >
-          <template #header>
-            <span data-header :title="HEADER_TIPS[c]">{{ c }}</span>
-          </template>
-          <template #body="{ data }">
-            <!-- Server text only ever goes in as text. -->
-            <span
-              :data-col="c"
-              :title="data.tooltip[c]"
-              :class="[
-                'block truncate',
-                COUNT_COLUMNS.has(c) ? 'text-right' : '',
-              ]"
-              :style="shownLook(data, c)"
-              >{{ shownCell(c, data.cells[c]) }}</span
-            >
-          </template>
-        </Column>
-      </DataTable>
-    </div>
-    <div v-if="rest !== undefined" data-rest class="flex items-center gap-2">
-      <span class="min-w-0 flex-1">{{
-        restLine(rest.hosts.length, rest.domain)
-      }}</span>
-      <Button
-        v-if="offerImportant"
-        data-check-important
-        :label="importantText(importantN)"
-        :disabled="blockedReason(s) !== undefined || busy"
-        :title="blockedReason(s)"
-        size="small"
-        @click="checkImportant"
-      />
-      <Button
-        data-check-rest
-        :label="CHECK_THEM"
-        :disabled="blockedReason(s) !== undefined || busy"
-        :title="blockedReason(s)"
-        size="small"
-        @click="checkThem"
-      />
+          <slot name="details" />
+        </SplitterPanel>
+      </Splitter>
     </div>
     <RowMenu
       ref="menu"

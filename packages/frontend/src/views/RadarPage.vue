@@ -73,16 +73,19 @@ watch(
           ref="table"
           v-model:selection="selection"
           :radar="radar"
-          class="flex-[3]"
+          class="min-h-0 flex-1"
           @details="details?.focus()"
-        />
-        <DetailsPane
-          ref="details"
-          :radar="radar"
-          :rows="selection"
-          class="min-h-0 flex-[2]"
-          @table="table?.focus()"
-        />
+        >
+          <template #details>
+            <DetailsPane
+              ref="details"
+              :radar="radar"
+              :rows="selection"
+              class="h-full"
+              @table="table?.focus()"
+            />
+          </template>
+        </ResultsTable>
       </template>
     </div>
     <FooterLine :radar="radar" class="border-t border-surface-700" />
