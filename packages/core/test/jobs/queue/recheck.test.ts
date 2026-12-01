@@ -161,3 +161,119 @@ it("no recheck is scheduled after shutdown", async () => {
   // Burp's timer got no task: the only wait is the shutdown's own budget.
   expect(t.sleeps).toEqual([JobQueue.SHUTDOWN_BUDGET_MS]);
 });
+
+/** Runs a domain job in which `host` fails on the server; resolves when the job is done. */
+async function rescanWithFailed(
+  t: QueueHarness,
+  q: JobQueue,
+  ...hosts: string[]
+): Promise<void> {
+  t.radar.polls.push(
+    page(
+      1 + hosts.length,
+      true,
+      rootCheck("a.example.com"),
+      ...hosts.map((h) => check(h, false)),
+      done(1, hosts.length),
+    ),
+  );
+  const j = q.submit("FIND_AND_CHECK", "a.example.com", [], true, P);
+  await until(() => j.state === "DONE");
+  await until(() => !q.busy());
+}
+
+const rechecks = (q: JobQueue): Job[] => q.jobs().filter((j) => j.recheck);
+
+it("a second rescan with the same failed hosts keeps one waiting recheck", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  await rescanWithFailed(t, q, "x.a.example.com");
+  expect(rechecks(q)).toEqual([first]);
+  expect(first.state).toBe("WAITING");
+});
+
+it("a finished recheck gives way to the one a later rescan queues", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  t.radar.polls.push(
+    page(1, true, check("x.a.example.com", false), done(1, 1)),
+  );
+  await t.manual.advance(DELAY);
+  await until(() => first.state === "DONE");
+  await until(() => !q.busy());
+  await rescanWithFailed(t, q, "x.a.example.com");
+  const now = rechecks(q);
+  expect(now).toHaveLength(1);
+  expect(now[0]).not.toBe(first);
+  expect(now[0]?.state).toBe("WAITING");
+});
+
+it("a failed recheck gives way to a new one for the same hosts", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  first.update("FAILED", "Failed");
+  await rescanWithFailed(t, q, "x.a.example.com");
+  expect(rechecks(q)).toHaveLength(1);
+  expect(rechecks(q)[0]).not.toBe(first);
+});
+
+it("a cancelled recheck stays and the new one is added beside it", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  q.cancel(first);
+  await rescanWithFailed(t, q, "x.a.example.com");
+  const now = rechecks(q);
+  expect(now).toHaveLength(2);
+  expect(now[0]).toBe(first);
+  expect(now[0]?.state).toBe("CANCELLED");
+  expect(now[1]?.state).toBe("WAITING");
+});
+
+it("a different failed host set gets its own recheck", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  await rescanWithFailed(t, q, "y.a.example.com");
+  const now = rechecks(q);
+  expect(now).toHaveLength(2);
+  expect(now[0]).toBe(first);
+  expect(now[1]?.hosts).toEqual(["y.a.example.com"]);
+});
+
+it("a recheck for the same hosts in another project is kept apart", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  await t.pendingRecheck(q);
+  t.radar.polls.push(
+    page(2, true, check("x.a.example.com", false), done(1, 1)),
+  );
+  const j = q.submit(
+    "CHECK_HOSTS",
+    undefined,
+    ["x.a.example.com"],
+    false,
+    "p2",
+  );
+  await until(() => j.state === "DONE");
+  await until(() => rechecks(q).length === 2);
+  expect(rechecks(q).map((r) => r.projectId)).toEqual([P, "p2"]);
+});
+
+it("a recheck that fails again spawns no other", async () => {
+  const t = new QueueHarness("manual");
+  const q = t.queue();
+  const first = await t.pendingRecheck(q);
+  t.radar.polls.push(
+    page(1, true, check("x.a.example.com", false), done(1, 1)),
+  );
+  await t.manual.advance(DELAY);
+  await until(() => first.state === "DONE");
+  await until(() => !q.busy());
+  await t.manual.advance(DELAY);
+  expect(rechecks(q)).toEqual([first]);
+  expect(t.radar.started).toHaveLength(2);
+});

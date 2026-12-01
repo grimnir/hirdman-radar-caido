@@ -350,6 +350,7 @@ export class JobQueue {
         recheck: true,
       },
     );
+    if (!this.makeRoomForRecheck(recheck)) return;
     recheck.hold(
       StatusText.recheckAt(
         this.clock.now() + JobRunner.RECHECK_DELAY_MS,
@@ -358,6 +359,25 @@ export class JobQueue {
     );
     if (this.add(recheck) !== recheck) return;
     this.background(this.releaseWhenDue(recheck), "a re-check failed");
+  }
+
+  /**
+   * A project keeps one re-check per host set in the list. Returns false when one for the same hosts is still waiting
+   * (held or not) or running: the new one is not needed. A done or failed one for the same hosts is dropped to make
+   * room; a cancelled one is the user's decision and stays. (Burp keeps them all; this is a deliberate difference.)
+   */
+  private makeRoomForRecheck(recheck: Job): boolean {
+    const earlier = this.list.filter(
+      (j) =>
+        j.recheck && j.projectId === recheck.projectId && j.sameWork(recheck),
+    );
+    if (earlier.some((j) => !jobStateFinished(j.state))) return false;
+    for (const j of earlier) {
+      if (j.state === "CANCELLED") continue;
+      this.list.splice(this.list.indexOf(j), 1);
+      this.changed(j);
+    }
+    return true;
   }
 
   /**
