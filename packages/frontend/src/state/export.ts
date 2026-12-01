@@ -273,6 +273,10 @@ export function pickAndImport(radar: Radar): void {
     input.remove();
     if (file !== undefined) void importFile(radar, file);
   });
+  // A chooser that is closed without a file only says "cancel": the input goes then too.
+  input.addEventListener("cancel", () => {
+    input.remove();
+  });
   document.body.append(input);
   input.click();
 }

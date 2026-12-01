@@ -595,6 +595,20 @@ const addAll = (text: string): ImportResult => {
 const hostsOf = (text: string): string[] =>
   (JSON.parse(text) as { hosts: { host: string }[] }).hosts.map((h) => h.host);
 
+describe("Import JSON chooser", () => {
+  it("a cancelled file chooser leaves no input in the page", async () => {
+    const s = await menu([A]);
+    await open(s);
+    await item(s, "import").trigger("click");
+    await settle();
+    const input = document.body.querySelector("input[type=file]");
+    expect(input).not.toBeNull();
+    input?.dispatchEvent(new Event("cancel"));
+    expect(document.body.querySelector("input[type=file]")).toBeNull();
+    expect(s.fake.argsOf("importJson")).toEqual([]);
+  });
+});
+
 describe("Import JSON of a file above the piece size", () => {
   const BIG = bigExport(1300);
   const piecesOf = (s: Setup): string[] =>
