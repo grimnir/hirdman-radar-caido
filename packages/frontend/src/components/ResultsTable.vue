@@ -48,7 +48,7 @@ import {
   type SortKey,
   sortRows,
 } from "./results-view";
-import { backgroundOf, parseColor, type Rgb } from "./risk-colors";
+import { backgroundOf, bodyTextColor, type Rgb } from "./risk-colors";
 import RowMenu from "./RowMenu.vue";
 import SummaryLine from "./SummaryLine.vue";
 
@@ -334,9 +334,22 @@ const scroller = (): HTMLElement | undefined =>
 const savedScroll = { top: 0, left: 0 };
 let pageHidden = false;
 let scrolledSince = false;
+// A table that is made again (after an empty state or the overview) starts at the top.
+watch(tableBox, () => {
+  savedScroll.top = 0;
+  savedScroll.left = 0;
+  scrolledSince = false;
+});
 const onTableScroll = (): void => {
   const el = scroller();
-  if (el === undefined || pageHidden) return;
+  // A scroll the browser reports while the page is detached or hidden is the zeroing, not the user.
+  if (
+    el === undefined ||
+    pageHidden ||
+    !el.isConnected ||
+    el.clientHeight === 0
+  )
+    return;
   // The scroll that restoring made is not the user's.
   if (el.scrollTop !== savedScroll.top || el.scrollLeft !== savedScroll.left)
     scrolledSince = true;
@@ -360,11 +373,7 @@ const readBackground = (): void => {
     background.value = next;
   // The text colour the cells inherit, read from a body cell once it is drawn.
   void nextTick(() => {
-    const cell = tableBox.value?.querySelector("td") ?? root.value;
-    const c =
-      cell instanceof Element
-        ? parseColor(getComputedStyle(cell).color)
-        : undefined;
+    const c = bodyTextColor(tableBox.value, root.value);
     const was = inherited.value;
     if (c?.r !== was?.r || c?.g !== was?.g || c?.b !== was?.b)
       inherited.value = c;

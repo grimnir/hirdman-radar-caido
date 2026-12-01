@@ -185,3 +185,19 @@ export function backgroundOf(el: Element | undefined): Rgb | undefined {
   }
   return undefined;
 }
+
+/**
+ * The text colour the cells of a table inherit: that of a body cell of a row that is not selected (a selected row
+ * has the selection's own colours), or of `fallback` while there is no such row. Undefined when it cannot be read.
+ */
+export function bodyTextColor(
+  table: Element | undefined,
+  fallback: Element | undefined,
+): Rgb | undefined {
+  const cell =
+    table?.querySelector("tbody tr:not([data-p-selected='true']) td") ??
+    fallback;
+  return cell instanceof Element
+    ? parseColor(getComputedStyle(cell).color)
+    : undefined;
+}

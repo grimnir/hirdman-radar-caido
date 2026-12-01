@@ -1160,6 +1160,56 @@ describe("the splitter between the table and the details", () => {
     expect(el.scrollTop).toBe(300);
   });
 
+  it("a scroll event that comes before the 0 height does not replace the saved position", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) =>
+      rowOf(`h${i}.example.com`),
+    );
+    const { w } = await table(rows);
+    const el = w.find(".p-virtualscroller").element as HTMLElement;
+    height = 800;
+    tell();
+    await settle();
+    el.scrollTop = 120;
+    el.dispatchEvent(new Event("scroll"));
+    // The browser zeroes the detached scroller and reports it before the observer does.
+    height = 0;
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event("scroll"));
+    tell();
+    await settle();
+    height = 800;
+    tell();
+    await settle();
+    expect(el.scrollTop).toBe(120);
+  });
+
+  it("a table made again starts at the top, not at the old position", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) =>
+      rowOf(`h${i}.example.com`),
+    );
+    const { w, radar } = await table(rows);
+    height = 800;
+    tell();
+    await settle();
+    let el = w.find(".p-virtualscroller").element as HTMLElement;
+    el.scrollTop = 400;
+    el.dispatchEvent(new Event("scroll"));
+    // The overview replaces the table, then the table comes back.
+    radar.state.domain = undefined;
+    await settle();
+    radar.state.domain = D;
+    await settle();
+    el = w.find(".p-virtualscroller").element as HTMLElement;
+    el.scrollTop = 0;
+    height = 0;
+    tell();
+    await settle();
+    height = 800;
+    tell();
+    await settle();
+    expect(el.scrollTop).toBe(0);
+  });
+
   it("moves the divider with the window until the user drags it, and then keeps it", async () => {
     const { w } = await table([rowOf("a.example.com")]);
     const el = w.find("[data-split]").element;

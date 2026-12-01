@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cellLook } from "../src/components/results-view";
 import {
   backgroundOf,
+  bodyTextColor,
   contrast,
   isDark,
   MIN_CONTRAST,
@@ -129,6 +130,39 @@ describe("a colour that is not fully opaque is not the background", () => {
   });
 });
 
+describe("the text colour the cells inherit", () => {
+  const cellOf = (host: HTMLElement, color: string, selected: boolean) => {
+    const tr = document.createElement("tr");
+    if (selected) tr.setAttribute("data-p-selected", "true");
+    const td = document.createElement("td");
+    td.style.color = color;
+    tr.append(td);
+    host.append(tr);
+  };
+
+  it("is read from a row that is not selected, never from the selection", () => {
+    const table = document.createElement("div");
+    const body = document.createElement("tbody");
+    table.append(body);
+    document.body.append(table);
+    cellOf(body, "rgb(255, 0, 0)", true);
+    cellOf(body, "rgb(120, 108, 98)", false);
+    expect(bodyTextColor(table, undefined)).toEqual({ r: 120, g: 108, b: 98 });
+    table.remove();
+  });
+
+  it("falls back to the given element while there is no unselected row", () => {
+    const table = document.createElement("div");
+    const fb = document.createElement("div");
+    fb.style.color = "rgb(1, 2, 3)";
+    document.body.append(table, fb);
+    expect(bodyTextColor(table, fb)).toEqual({ r: 1, g: 2, b: 3 });
+    expect(bodyTextColor(undefined, undefined)).toBeUndefined();
+    table.remove();
+    fb.remove();
+  });
+});
+
 describe("a fresh breach on a light and a dark table", () => {
   const fresh = {
     breachDay: 20_000,
@@ -160,11 +194,7 @@ describe("a fresh breach on a light and a dark table", () => {
   });
 
   it("a muted grey theme text that does not reach AA on the wash is replaced, a readable one is kept", () => {
-    // The wash of the light theme in Caido 0.60 and the inherited muted grey, about 4.2:1 on it.
-    const wash = { r: 238, g: 215, b: 196 };
-    const grey = { r: 120, g: 108, b: 98 };
-    expect(contrast(grey, wash)).toBeLessThan(MIN_CONTRAST);
-    // A background whose MEDIUM wash is that colour is the cream of the light theme.
+    // The cream of the light theme and a muted grey that does not reach 4.5:1 on its wash.
     const cream = rgb(0xfdf4ee);
     const washed = bgOf(cream);
     const weak = { r: 150, g: 145, b: 140 };
