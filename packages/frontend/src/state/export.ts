@@ -9,7 +9,7 @@ import {
 import type { ExportKind, ImportResult } from "shared";
 
 import { messageOf } from "./errors";
-import type { Radar } from "./radar-state";
+import { type Radar, withoutProject } from "./radar-state";
 
 import { saveText } from "@/caido/downloads";
 import {
@@ -19,6 +19,7 @@ import {
   importRefused,
   importStopped,
   importUnreadable,
+  NO_PROJECT_HINT,
   savedLine,
 } from "@/texts";
 
@@ -262,6 +263,10 @@ async function importFile(radar: Radar, file: File): Promise<void> {
 
 /** Opens the browser's file chooser; the chosen file is imported. Nothing happens when none is chosen. */
 export function pickAndImport(radar: Radar): void {
+  if (withoutProject(radar.state)) {
+    radar.sdk.window.showToast(NO_PROJECT_HINT, { variant: "warning" });
+    return;
+  }
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";

@@ -8,7 +8,6 @@ import {
   type JobKind,
   jobStateFinished,
   limitsEstimate,
-  PRIVATE_HINT,
 } from "core";
 import Button from "primevue/button";
 import Checkbox from "primevue/checkbox";
@@ -17,7 +16,7 @@ import Select from "primevue/select";
 import { computed, ref } from "vue";
 
 import { checkInScope as runScopeCheck } from "@/state/checks";
-import type { Radar } from "@/state/radar-state";
+import { blockedReason, type Radar, withoutProject } from "@/state/radar-state";
 import {
   CHECK_LABEL,
   CHECK_TIP,
@@ -26,6 +25,7 @@ import {
   FIND_LABEL,
   FIND_TIP,
   isHost,
+  NO_PROJECT_HINT,
   RESCAN_LABEL,
   RESCAN_TIP,
   RESULTS_LABEL,
@@ -51,9 +51,11 @@ const hint = ref<{ text: string; base?: string; kind?: Kind; job?: number }>();
 const reading = ref(false);
 const field = ref<{ $el: HTMLInputElement }>();
 
-// Nothing is sent from a Private project: the buttons are off and say why in their tooltip.
-const off = computed(() => !s.loaded || s.private);
-const why = (tip: string): string => (s.private ? PRIVATE_HINT : tip);
+// Nothing is sent without a project or from a Private one: the buttons are off and say why in their tooltip.
+const blocked = computed(() => blockedReason(s));
+const off = computed(() => !s.loaded || blocked.value !== undefined);
+const noProject = computed(() => withoutProject(s));
+const why = (tip: string): string => blocked.value ?? tip;
 
 /** The Find and check tip adds what the typed domain may cost this hour, when its subdomains are already known. */
 const checkTip = computed(() => {
@@ -78,6 +80,7 @@ const queue = (kind: Kind, text: string, rescan: boolean): Promise<void> =>
 
 /** Port of Java RadarTab.submit. A typo is told in a line under the field, not in a dialog. */
 async function submit(kind: Kind): Promise<void> {
+  if (noProject.value) return;
   const raw = typed.value.trim();
   const ask = domainAsk(raw, s.private);
   if (ask.kind === "problem") {
@@ -127,7 +130,7 @@ async function scanBaseDomain(): Promise<void> {
 
 /** The scope check, with the button saying it is reading while the plan is asked for. */
 async function checkInScope(): Promise<void> {
-  if (s.private) return;
+  if (off.value) return;
   reading.value = true;
   try {
     await runScopeCheck(radar);
@@ -207,6 +210,7 @@ const chosen = computed({
         @click="checkInScope"
       />
     </div>
+    <p v-if="noProject" data-no-project>{{ NO_PROJECT_HINT }}</p>
     <p v-if="hint !== undefined" data-domain-hint class="flex gap-2 pl-2">
       <span>{{ hint.text }}</span>
       <button

@@ -4,7 +4,7 @@ import { COMMAND_IDS } from "./menus";
 
 import { checkHosts, checkInScope } from "@/state/checks";
 import { pickAndImport } from "@/state/export";
-import { PAGE_PATH, type Radar } from "@/state/radar-state";
+import { PAGE_PATH, type Radar, withoutProject } from "@/state/radar-state";
 import {
   CMD_CHECK,
   CMD_FIND,
@@ -14,6 +14,7 @@ import {
   CMD_SHOW,
   findQueued,
   NO_HOSTS,
+  NO_PROJECT_HINT,
   NOT_LOADED,
   PRIVATE_REFUSED,
   privateNow,
@@ -80,6 +81,10 @@ export function registerCommands(radar: Radar): { stop(): void } {
   const mayCheck = (): boolean => {
     if (!s.loaded) {
       tell(NOT_LOADED);
+      return false;
+    }
+    if (withoutProject(s)) {
+      tell(NO_PROJECT_HINT);
       return false;
     }
     if (s.private) {
@@ -149,6 +154,10 @@ export function registerCommands(radar: Radar): { stop(): void } {
   const togglePrivate = async (): Promise<void> => {
     if (!s.loaded) {
       tell(NOT_LOADED);
+      return;
+    }
+    if (withoutProject(s)) {
+      tell(NO_PROJECT_HINT);
       return;
     }
     await radar.setPrivate(!s.private);

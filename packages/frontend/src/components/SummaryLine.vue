@@ -6,7 +6,6 @@ import {
   DoneLine,
   importantCount,
   type OverviewRow,
-  PRIVATE_HINT,
   type RowView,
   summaryLine,
   type ViewLink,
@@ -15,7 +14,7 @@ import Button from "primevue/button";
 import { computed, reactive, watch } from "vue";
 
 import { checkMostImportant } from "@/state/checks";
-import type { Radar } from "@/state/radar-state";
+import { blockedReason, type Radar } from "@/state/radar-state";
 import { CLOSE, overviewSummary } from "@/texts";
 
 const { radar, domainRows, overview } = defineProps<{
@@ -117,7 +116,7 @@ const needsSend = (link: ViewLink): boolean =>
   link.action === "check-top" || link.action === "fresh-check";
 
 const reason = (link: ViewLink): string | undefined =>
-  s.private && needsSend(link) ? PRIVATE_HINT : link.tip;
+  needsSend(link) ? (blockedReason(s) ?? link.tip) : link.tip;
 
 const run = (link: ViewLink): void => {
   const domain = link.domain;
@@ -134,7 +133,7 @@ const run = (link: ViewLink): void => {
       s.rescan = true;
       return;
     case "fresh-check":
-      if (s.private) return;
+      if (blockedReason(s) !== undefined) return;
       void radar
         .attempt("The check could not be started", () =>
           radar.sdk.backend.findAndCheck(domain, false),
@@ -144,7 +143,7 @@ const run = (link: ViewLink): void => {
         });
       return;
     case "check-top": {
-      if (s.private) return;
+      if (blockedReason(s) !== undefined) return;
       // The link names how many hosts the last /meta allowed; the limits are asked afresh before the question.
       void checkMostImportant(
         radar,
@@ -186,7 +185,7 @@ const close = (): void => {
             data-done-link
             :data-action="link.action"
             class="underline disabled:opacity-50"
-            :disabled="s.private && needsSend(link)"
+            :disabled="needsSend(link) && blockedReason(s) !== undefined"
             :title="reason(link)"
             @click="run(link)"
           >
@@ -198,8 +197,8 @@ const close = (): void => {
         v-if="shown.fresh !== undefined"
         data-fresh
         :label="shown.fresh.label"
-        :disabled="s.private"
-        :title="s.private ? PRIVATE_HINT : shown.fresh.tip"
+        :disabled="blockedReason(s) !== undefined"
+        :title="blockedReason(s) ?? shown.fresh.tip"
         size="small"
         @click="run(shown.fresh)"
       />

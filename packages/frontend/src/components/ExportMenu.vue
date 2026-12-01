@@ -7,7 +7,7 @@ import {
   exportTargets,
   pickAndImport,
 } from "@/state/export";
-import type { Radar } from "@/state/radar-state";
+import { type Radar, withoutProject } from "@/state/radar-state";
 import {
   EXPORT_CSV,
   EXPORT_DIAGNOSTICS,
@@ -19,6 +19,7 @@ import {
   EXPORT_TARGETS,
   EXPORT_TARGETS_TIP,
   IMPORT_JSON,
+  NO_PROJECT_HINT,
 } from "@/texts";
 
 const { radar } = defineProps<{ radar: Radar }>();
@@ -83,7 +84,8 @@ const entries = computed<Entry[]>(() => [
   {
     id: "import",
     label: IMPORT_JSON,
-    enabled: true,
+    enabled: !withoutProject(s),
+    ...(withoutProject(s) ? { tip: NO_PROJECT_HINT } : {}),
     run: () => pickAndImport(radar),
     after: true,
   },

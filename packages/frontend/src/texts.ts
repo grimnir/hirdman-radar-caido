@@ -442,6 +442,13 @@ export const CMD_PRIVATE = "Private project";
 export const PRIVATE_REFUSED =
   "Private project: nothing is sent to the radar server.";
 
+/**
+ * Caido has no current project: the page says so up front, the buttons that act for a project carry it as their
+ * tooltip, and a command that starts a check shows it in a toast.
+ */
+export const NO_PROJECT_HINT =
+  "Open or create a project in Caido (Projects page) to use Hirdman Radar.";
+
 /** A check command got no host name to send (nothing selected, or only IP addresses). */
 export const NO_HOSTS = "No host name to check in the selection.";
 

@@ -12,7 +12,6 @@ import {
   leaksOutOfScope,
   OVERVIEW_COLUMNS,
   parseQuery,
-  PRIVATE_HINT,
   restHosts,
   ResultStore,
   type RowView,
@@ -51,7 +50,7 @@ import RowMenu from "./RowMenu.vue";
 import SummaryLine from "./SummaryLine.vue";
 
 import { checkMostImportant, checkRest, checkStale } from "@/state/checks";
-import type { Radar } from "@/state/radar-state";
+import { blockedReason, type Radar } from "@/state/radar-state";
 import {
   CHECK_THEM,
   emptyText,
@@ -250,13 +249,13 @@ const guarded = async (call: () => Promise<void>): Promise<void> => {
 
 const checkThem = (): void => {
   const r = rest.value;
-  if (r === undefined || s.private) return;
+  if (r === undefined || blockedReason(s) !== undefined) return;
   void guarded(() => checkRest(radar, r.domain, r.hosts));
 };
 
 const checkImportant = (): void => {
   const r = rest.value;
-  if (r === undefined || s.private) return;
+  if (r === undefined || blockedReason(s) !== undefined) return;
   void guarded(() =>
     checkMostImportant(radar, r.hosts.length, (n) =>
       radar.sdk.backend.checkTop(n, r.domain),
@@ -269,7 +268,7 @@ const staleShown = computed(
   () => s.show === "STALE" && s.domain !== undefined && shown.value.length > 0,
 );
 const checkStaleHosts = (): void => {
-  if (s.private) return;
+  if (blockedReason(s) !== undefined) return;
   const hosts = shown.value.map((v) => v.host);
   void guarded(() => checkStale(radar, hosts));
 };
@@ -445,8 +444,8 @@ defineExpose({
         v-if="staleShown"
         data-stale
         :label="staleLabel(shown.length)"
-        :disabled="s.private || busy"
-        :title="s.private ? PRIVATE_HINT : STALE_TIP"
+        :disabled="blockedReason(s) !== undefined || busy"
+        :title="blockedReason(s) ?? STALE_TIP"
         size="small"
         @click="checkStaleHosts"
       />
@@ -583,16 +582,16 @@ defineExpose({
         v-if="offerImportant"
         data-check-important
         :label="importantText(importantN)"
-        :disabled="s.private || busy"
-        :title="s.private ? PRIVATE_HINT : undefined"
+        :disabled="blockedReason(s) !== undefined || busy"
+        :title="blockedReason(s)"
         size="small"
         @click="checkImportant"
       />
       <Button
         data-check-rest
         :label="CHECK_THEM"
-        :disabled="s.private || busy"
-        :title="s.private ? PRIVATE_HINT : undefined"
+        :disabled="blockedReason(s) !== undefined || busy"
+        :title="blockedReason(s)"
         size="small"
         @click="checkThem"
       />

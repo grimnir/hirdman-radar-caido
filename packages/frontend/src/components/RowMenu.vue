@@ -14,7 +14,7 @@ import { hostsFileName, sendHostsToFiles } from "@/caido/files";
 import { type ReplayNotes, sendLoginToReplay } from "@/caido/replay";
 import { checkHosts, checkMostImportant } from "@/state/checks";
 import { messageOf } from "@/state/errors";
-import type { Radar } from "@/state/radar-state";
+import { type Radar, withoutProject } from "@/state/radar-state";
 import {
   filesLine,
   findingsLine,
@@ -48,6 +48,7 @@ const entries = computed(() =>
     selected: selection,
     failed: failed.value,
     private: s.private,
+    noProject: withoutProject(s),
     limits: s.meta.meta?.limits,
   }),
 );

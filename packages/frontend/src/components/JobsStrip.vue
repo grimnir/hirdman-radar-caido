@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { jobStateFinished, pendingText, PRIVATE_HINT, StatusText } from "core";
+import { jobStateFinished, pendingText, StatusText } from "core";
 import Button from "primevue/button";
 import type { JobDto } from "shared";
 import { computed } from "vue";
 
-import type { Radar } from "@/state/radar-state";
+import { blockedReason, type Radar } from "@/state/radar-state";
 import {
   JOB_CANCEL,
   JOB_RETRY,
@@ -55,7 +55,7 @@ function buttons(
 }
 
 const press = (j: JobDto, b: { stop: boolean }): void => {
-  if (!b.stop && s.private) return;
+  if (!b.stop && blockedReason(s) !== undefined) return;
   void radar.attempt(
     b.stop ? "The job could not be stopped" : "The job could not be retried",
     () =>
@@ -107,8 +107,8 @@ const removeFinished = (): void => {
           :key="b.id"
           :data-job-button="b.id"
           :label="b.label"
-          :disabled="b.sends && s.private"
-          :title="b.sends && s.private ? PRIVATE_HINT : undefined"
+          :disabled="b.sends && blockedReason(s) !== undefined"
+          :title="b.sends ? blockedReason(s) : undefined"
           size="small"
           severity="secondary"
           @click="press(j, b)"

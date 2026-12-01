@@ -25,6 +25,7 @@ import {
   CMD_SETTINGS,
   CMD_SHOW,
   NO_HOSTS,
+  NO_PROJECT_HINT,
   NOT_LOADED,
   PRIVATE_REFUSED,
   SCOPE_LABEL,
@@ -423,6 +424,27 @@ describe("a Private project, RadarMenuTest and RadarHotKeysTest", () => {
     expect(sent(s.fake)).toBe(0);
     expect(s.fake.toasts.map((t) => t.message)).toEqual(
       Array(9).fill(PRIVATE_REFUSED),
+    );
+  });
+
+  it("without a Caido project every command that checks says so and sends nothing", async () => {
+    const s = await setup([], {
+      project: {
+        private: false,
+        loadFailed: false,
+        savingFails: false,
+        privateSaveFailed: false,
+        switchLoadFailed: false,
+      },
+    });
+    s.fake.changePage(PAGE_PATH);
+    for (const id of [COMMAND_IDS.check, COMMAND_IDS.find, COMMAND_IDS.scope]) {
+      await run(s, id, rowCtx("a.example.com"));
+    }
+    await run(s, COMMAND_IDS.private, BASE);
+    expect(sent(s.fake)).toBe(0);
+    expect(s.fake.toasts.map((t) => t.message)).toEqual(
+      Array(4).fill(NO_PROJECT_HINT),
     );
   });
 

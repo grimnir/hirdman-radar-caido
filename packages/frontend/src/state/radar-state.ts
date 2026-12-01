@@ -3,8 +3,9 @@ import {
   type Limits,
   normalize,
   type Options,
-  rowView,
+  PRIVATE_HINT,
   type RowView,
+  rowView,
   type ShowFilter,
   type Triage,
 } from "core";
@@ -22,6 +23,7 @@ import { reactive, shallowReactive } from "vue";
 
 import { messageOf } from "./errors";
 
+import { NO_PROJECT_HINT } from "@/texts";
 import type { FrontendSDK } from "@/types";
 
 /** The plugin page's path; the sidebar item and "Open settings" go there. */
@@ -130,6 +132,27 @@ export interface Radar {
   reveal(hosts: readonly string[]): void;
   /** Stops listening to the backend and to Caido. */
   stop(): void;
+}
+
+/** The project's snapshot has arrived and Caido has no project open: nothing can be saved, queued or sent. */
+export function withoutProject(s: {
+  readonly loaded: boolean;
+  readonly project: ProjectDto;
+}): boolean {
+  return s.loaded && s.project.projectId === undefined;
+}
+
+/**
+ * Why the actions that send host names or change the project's results are off right now, or undefined when they are
+ * on: no project open, or a Private project.
+ */
+export function blockedReason(s: {
+  readonly loaded: boolean;
+  readonly private: boolean;
+  readonly project: ProjectDto;
+}): string | undefined {
+  if (withoutProject(s)) return NO_PROJECT_HINT;
+  return s.private ? PRIVATE_HINT : undefined;
 }
 
 /**

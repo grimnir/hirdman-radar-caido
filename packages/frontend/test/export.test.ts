@@ -18,6 +18,7 @@ import {
   importRefused,
   importStopped,
   importUnreadable,
+  NO_PROJECT_HINT,
   savedLine,
   VERSION_TIP,
 } from "../src/texts";
@@ -101,7 +102,11 @@ interface Setup {
 /** The menu over a page that shows `domain`'s rows (or All domains for undefined). */
 async function menu(
   rows: RowDto[],
-  over: { domain?: string | undefined; private?: boolean } = {
+  over: {
+    domain?: string | undefined;
+    private?: boolean;
+    noProject?: boolean;
+  } = {
     domain: "example.com",
   },
   fake = new FakeSdk(),
@@ -110,7 +115,9 @@ async function menu(
     snapshot({
       rows,
       project: {
-        projectId: "11111111-1111-4111-8111-111111111111",
+        ...(over.noProject === true
+          ? {}
+          : { projectId: "11111111-1111-4111-8111-111111111111" }),
         private: over.private === true,
         loadFailed: false,
         savingFails: false,
@@ -293,6 +300,13 @@ describe("the Export menu, ExportActionsTest", () => {
     ]) {
       expect(item(s, id).element.disabled, id).toBe(false);
     }
+  });
+
+  it("the import is off with the reason while Caido has no project", async () => {
+    const s = await menu([], { domain: undefined, noProject: true });
+    await open(s);
+    expect(item(s, "import").element.disabled).toBe(true);
+    expect(item(s, "import").attributes("title")).toBe(NO_PROJECT_HINT);
   });
 
   it("waits for the project's snapshot", async () => {

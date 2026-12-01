@@ -5,9 +5,10 @@ import Checkbox from "primevue/checkbox";
 import { computed, nextTick, ref, watch } from "vue";
 
 import { copyDiagnostics } from "@/state/export";
-import type { Radar } from "@/state/radar-state";
+import { type Radar, withoutProject } from "@/state/radar-state";
 import {
   EXPORT_DIAGNOSTICS,
+  NO_PROJECT_HINT,
   OPEN_SETTINGS,
   PRIVATE_LABEL,
   privateTip,
@@ -93,7 +94,8 @@ const isPrivate = computed({
           v-model="isPrivate"
           input-id="hr-private"
           binary
-          :disabled="!s.loaded"
+          :disabled="!s.loaded || withoutProject(s)"
+          :title="withoutProject(s) ? NO_PROJECT_HINT : undefined"
         />
         <label for="hr-private" :title="tip">{{ PRIVATE_LABEL }}</label>
         <span data-private-help :title="tip">(?)</span>

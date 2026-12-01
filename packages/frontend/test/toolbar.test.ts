@@ -11,7 +11,7 @@ import {
   PRIVATE_HINT,
 } from "core";
 import PrimeVue from "primevue/config";
-import type { DomainDto, JobDto, RowDto, Snapshot } from "shared";
+import type { DomainDto, JobDto, ProjectDto, RowDto, Snapshot } from "shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 
@@ -21,6 +21,7 @@ import { type Radar, useRadarState } from "../src/state/radar-state";
 import {
   CHECK_TIP,
   isHost,
+  NO_PROJECT_HINT,
   otherProjectJobs,
   scopeNothing,
   scopeQuestion,
@@ -34,6 +35,13 @@ import { fakeLayout } from "./fakes/layout";
 // Ports of the toolbar and Jobs strip parts of Java RadarTabTest and JobsPanelTest. What the typed text means is core's
 // domainAsk; these check what the page asks of the backend and what it shows.
 
+const NONE: ProjectDto = {
+  private: false,
+  loadFailed: false,
+  savingFails: false,
+  privateSaveFailed: false,
+  switchLoadFailed: false,
+};
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const D = "example.com";
 
@@ -226,6 +234,38 @@ describe("Toolbar", () => {
         variant: "error",
       },
     ]);
+  });
+
+  it("says up front that a project is needed, and turns the buttons off with that reason", async () => {
+    const { w, fake, radar } = await setup({
+      project: NONE,
+    });
+    expect(w.find("[data-no-project]").text()).toBe(NO_PROJECT_HINT);
+    for (const sel of [
+      "[data-find]",
+      "[data-check]",
+      "[data-saved]",
+      "[data-scope-check]",
+    ]) {
+      const b = w.find<HTMLButtonElement>(sel);
+      expect(b.element.disabled, sel).toBe(true);
+      expect(b.attributes("title"), sel).toBe(NO_PROJECT_HINT);
+    }
+    await type(w, "example.com");
+    await w.find("#hr-domain").trigger("keydown.enter");
+    await settle();
+    expect(fake.argsOf("findAndCheck")).toEqual([]);
+    expect(fake.toasts).toEqual([]);
+
+    // A project is opened: the page reads again and the line and the buttons follow.
+    fake.handlers.snapshot = () => snapshot({ noticeSeen: true });
+    fake.emit("radar:project", project());
+    await settle();
+    expect(radar.state.project.projectId).toBeDefined();
+    expect(w.find("[data-no-project]").exists()).toBe(false);
+    expect(w.find<HTMLButtonElement>("[data-check]").element.disabled).toBe(
+      false,
+    );
   });
 
   it("says why nothing was queued, in a line under the field", async () => {

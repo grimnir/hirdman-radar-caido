@@ -10,7 +10,13 @@ import {
   triageItems,
 } from "core";
 
-import { REPLAY_TIP, REPORT_TIP, SEND_FILES, SEND_FILES_TIP } from "@/texts";
+import {
+  NO_PROJECT_HINT,
+  REPLAY_TIP,
+  REPORT_TIP,
+  SEND_FILES,
+  SEND_FILES_TIP,
+} from "@/texts";
 
 /** One line of the row menu as it is drawn for the current selection. */
 interface MenuEntry {
@@ -37,6 +43,8 @@ interface MenuInput {
   /** The hosts of the shown domain whose check failed, whatever the filter or the selection. */
   readonly failed: readonly string[];
   readonly private: boolean;
+  /** Caido has no project open: the items that send are off with the reason, as in a Private project. */
+  readonly noProject?: boolean;
   /** The last /meta's limits: they decide whether "Check the N most important" is offered, and its label. */
   readonly limits: Limits | undefined;
 }
@@ -86,9 +94,9 @@ export function menuEntries(i: MenuInput): MenuEntry[] {
         label = triageItems(i.selected.length).editText;
         break;
     }
-    if (i.private && SENDS.has(item.id)) {
+    if ((i.noProject === true || i.private) && SENDS.has(item.id)) {
       enabled = false;
-      tip = PRIVATE_HINT;
+      tip = i.noProject === true ? NO_PROJECT_HINT : PRIVATE_HINT;
     }
     return { id: item.id, label, group: item.group, enabled, tip };
   });
