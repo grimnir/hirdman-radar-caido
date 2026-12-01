@@ -8,6 +8,7 @@ import {
 } from "core";
 import type { ExportKind, ImportResult } from "shared";
 
+import { messageOf } from "./errors";
 import type { Radar } from "./radar-state";
 
 import { saveText } from "@/caido/downloads";
@@ -20,9 +21,6 @@ import {
   importUnreadable,
   savedLine,
 } from "@/texts";
-
-const messageOf = (e: unknown): string =>
-  e instanceof Error ? e.message : String(e);
 
 /**
  * The hosts the table shows for the domain on screen and its filter and search, as Burp's export takes "the rows shown".

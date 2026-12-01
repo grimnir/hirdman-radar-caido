@@ -8,6 +8,7 @@ import {
   sendQuestion,
 } from "core";
 
+import { messageOf } from "./errors";
 import type { Radar } from "./radar-state";
 
 import { restQuestion, scopeNothing, scopeQuestion } from "@/texts";
@@ -141,7 +142,7 @@ export async function checkInScope(radar: Radar): Promise<void> {
     plan = await radar.sdk.backend.checkInScope();
   } catch (e) {
     radar.sdk.window.showToast(
-      `HTTP History could not be read: ${e instanceof Error ? e.message : String(e)}`,
+      `HTTP History could not be read: ${messageOf(e)}`,
       { variant: "error" },
     );
     return;

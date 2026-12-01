@@ -13,6 +13,7 @@ import TriageDialog from "./TriageDialog.vue";
 import { hostsFileName, sendHostsToFiles } from "@/caido/files";
 import { type ReplayNotes, sendLoginToReplay } from "@/caido/replay";
 import { checkHosts, checkMostImportant } from "@/state/checks";
+import { messageOf } from "@/state/errors";
 import type { Radar } from "@/state/radar-state";
 import {
   filesLine,
@@ -60,7 +61,7 @@ const copy = async (text: string): Promise<void> => {
     await navigator.clipboard.writeText(text);
   } catch (e) {
     radar.sdk.window.showToast(
-      `The clipboard is not available: ${e instanceof Error ? e.message : String(e)}`,
+      `The clipboard is not available: ${messageOf(e)}`,
       { variant: "error" },
     );
   }
@@ -74,10 +75,9 @@ const copyKind = async (
   try {
     await copy(await radar.sdk.backend.copyText(kind, h));
   } catch (e) {
-    radar.sdk.window.showToast(
-      `Nothing was copied: ${e instanceof Error ? e.message : String(e)}`,
-      { variant: "error" },
-    );
+    radar.sdk.window.showToast(`Nothing was copied: ${messageOf(e)}`, {
+      variant: "error",
+    });
   }
 };
 
@@ -104,7 +104,7 @@ const sendLogin = async (): Promise<void> => {
     inform(replayLine(opened, notes.cut, notes.built));
   } catch (e) {
     radar.sdk.window.showToast(
-      `The login pages could not be sent to Replay: ${e instanceof Error ? e.message : String(e)}`,
+      `The login pages could not be sent to Replay: ${messageOf(e)}`,
       { variant: "error" },
     );
   }
@@ -117,7 +117,7 @@ const sendFiles = async (): Promise<void> => {
     inform(filesLine(h.length, hostsFileName(h, s.domain)));
   } catch (e) {
     radar.sdk.window.showToast(
-      `The hosts could not be saved in Files: ${e instanceof Error ? e.message : String(e)}`,
+      `The hosts could not be saved in Files: ${messageOf(e)}`,
       { variant: "error" },
     );
   }

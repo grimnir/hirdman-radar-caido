@@ -20,6 +20,8 @@ import type {
 } from "shared";
 import { reactive, shallowReactive } from "vue";
 
+import { messageOf } from "./errors";
+
 import type { FrontendSDK } from "@/types";
 
 /** The plugin page's path; the sidebar item and "Open settings" go there. */
@@ -128,10 +130,6 @@ export interface Radar {
   reveal(hosts: readonly string[]): void;
   /** Stops listening to the backend and to Caido. */
   stop(): void;
-}
-
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /**

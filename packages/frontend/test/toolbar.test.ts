@@ -211,6 +211,23 @@ describe("Toolbar", () => {
     expect(radar.state.domain).toBeUndefined();
   });
 
+  it("shows the plugin's own sentence, not Caido's RPC wrapper, when the backend refuses", async () => {
+    const { w, fake } = await setup();
+    fake.handlers.findSubdomains = () => {
+      throw new Error(
+        "RPC function 'findSubdomains' threw an error: Open a Caido project first. at here (plugin:11422:33)",
+      );
+    };
+    await type(w, "example.com");
+    await click(w, "[data-find]");
+    expect(fake.toasts).toEqual([
+      {
+        message: "The job could not be started: Open a Caido project first.",
+        variant: "error",
+      },
+    ]);
+  });
+
   it("says why nothing was queued, in a line under the field", async () => {
     const { w, fake } = await setup();
     await click(w, "[data-check]");
