@@ -673,6 +673,20 @@ describe("the request view mode, RadarEditorTest", () => {
     expect(m.when?.(requestCtx("other.example.org").request)).toBe(false);
   });
 
+  it("follows the Replay draft's host when a draft is given, not the saved request's", async () => {
+    const s = await setup([row("a.example.com"), row("b.example.com")]);
+    const m = modeOf(s.fake);
+    mount(m.view.component as Component, {
+      props: {
+        ...m.view.props,
+        request: requestCtx("a.example.com").request,
+        draft: { host: "b.example.com" },
+      },
+    });
+    await settle();
+    expect(s.fake.argsOf("hostFacts")).toEqual([["b.example.com"]]);
+  });
+
   it("view mode shows nothing for a host not in the table", async () => {
     const s = await setup([row("a.example.com")]);
     const w = await show(s, "other.example.org");

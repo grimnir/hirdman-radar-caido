@@ -19,7 +19,7 @@ import {
   VIEW_SHOW,
 } from "@/texts";
 
-/** What Caido gives a request view: the request, or the draft of one that is not saved. */
+/** What Caido gives a request view: the request, and in Replay the draft being edited, which is the one shown. */
 const {
   radar,
   request = undefined,
@@ -30,7 +30,7 @@ const {
   draft?: { host: string };
 }>();
 
-const host = computed(() => normalize((request ?? draft)?.host ?? ""));
+const host = computed(() => normalize((draft ?? request)?.host ?? ""));
 const facts = ref<RowDto>();
 const queued = ref(false);
 // Only the newest answer is shown.
