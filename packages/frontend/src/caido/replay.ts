@@ -38,10 +38,24 @@ function connectionOf(
   return { host, port, isTLS: port !== PLAIN_PORT };
 }
 
+/** The collection being made, per SDK: a second send that comes while Caido is still making it waits for the same one. */
+const making = new WeakMap<FrontendSDK, Promise<string>>();
+
 /** The collection named COLLECTION, made on first use. */
 async function collectionId(sdk: FrontendSDK): Promise<string> {
   const found = sdk.replay.getCollections().find((c) => c.name === COLLECTION);
-  return (found ?? (await sdk.replay.createCollection(COLLECTION))).id;
+  if (found !== undefined) return found.id;
+  let pending = making.get(sdk);
+  if (pending === undefined) {
+    pending = sdk.replay
+      .createCollection(COLLECTION)
+      .then((c) => c.id)
+      .finally(() => {
+        making.delete(sdk);
+      });
+    making.set(sdk, pending);
+  }
+  return pending;
 }
 
 /**

@@ -868,6 +868,33 @@ describe("Replay", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("two quick sends make one collection, even when Caido is slow to create it", async () => {
+    const fake = replayFake(["a.example.com", "b.example.com"], []);
+    const sdk = fake.sdk;
+    let made = 0;
+    // Caido lists the collection only once it is made, a moment after the call.
+    (
+      sdk.replay as {
+        createCollection: (name: string) => Promise<{ id: string }>;
+      }
+    ).createCollection = async (name: string) => {
+      made++;
+      await new Promise((r) => setTimeout(r, 5));
+      const c = { id: `c${made}`, name };
+      fake.replay.collections.push(c);
+      return c;
+    };
+    await Promise.all([
+      sendLoginToReplay(sdk, ["a.example.com"]),
+      sendLoginToReplay(sdk, ["b.example.com"]),
+    ]);
+    expect(made).toBe(1);
+    expect(fake.replay.sessions).toHaveLength(2);
+    expect(new Set(fake.replay.sessions.map((s) => s.collectionId)).size).toBe(
+      1,
+    );
+  });
+
   it("a loginExchange answer that arrives as null falls back to the row's login path", async () => {
     const fake = new FakeSdk();
     fake.handlers.loginExchange = () => null as never;
