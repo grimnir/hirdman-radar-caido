@@ -660,7 +660,7 @@ export class RadarPlugin {
 
   // ----- the radar server and the jobs -----
 
-  /** Every request goes through the guard of its way (design 6.2): Private, the Server URL and the headers. */
+  /** Every request goes through the guard of its way: Private, the Server URL and the headers. */
   private radarTransport(): Transport {
     const warn = repeatedFailureLog((s) => {
       this.sdk.console.error(s);

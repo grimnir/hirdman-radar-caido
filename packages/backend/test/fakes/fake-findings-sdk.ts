@@ -160,8 +160,7 @@ function matcher(filter: string): (r: StoredRequest) => boolean {
 
 /**
  * Caido's current project as the findings code sees it: sdk.findings, sdk.requests (query and get) and the GraphQL
- * calls it makes. Every call is written to `calls`. A dedupe key is forgotten when its finding is deleted, as in Caido
- * (spike 5).
+ * calls it makes. Every call is written to `calls`. A dedupe key is forgotten when its finding is deleted, as in Caido.
  */
 export class FakeFindingsSdk {
   current: string | undefined;

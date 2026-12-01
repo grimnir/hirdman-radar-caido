@@ -193,7 +193,7 @@ export function useRadarState(
     state.triage = undefined;
   };
 
-  // Answers and events come in the order the backend sent them (spike section 6), so a snapshot is never older than an
+  // Answers and events come in the order the backend sent them, so a snapshot is never older than an
   // event that arrived before it.
   const apply = (s: Snapshot): void => {
     state.project = s.project;

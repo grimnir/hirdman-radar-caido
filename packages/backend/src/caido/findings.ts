@@ -179,7 +179,7 @@ function byHost<T>(
  *
  * A finding shows the last stored request to its host, or the host's `GET /` record, made once with createRequest and
  * never sent; a login page finding shows the stored request of the login page. Caido forgets a dedupe key once its
- * finding is deleted (spike 5), so a finding the plugin made and the user deleted is marked deleted and made again only
+ * finding is deleted, so a finding the plugin made and the user deleted is marked deleted and made again only
  * when forced.
  */
 export class CaidoFindings {

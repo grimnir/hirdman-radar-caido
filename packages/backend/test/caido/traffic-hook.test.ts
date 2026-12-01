@@ -298,7 +298,7 @@ describe("installTrafficHook", () => {
     const per = `handler ms per round: ${rounds.map((r) => r.toFixed(1)).join(", ")}`;
     expect(Math.min(...rounds), per).toBeLessThan(50);
     // The cold round pays for the JIT, so it gets a looser bound; it still catches a regression only a cold start shows.
-    // This is Node with a JIT: the budget in Caido's QuickJS interpreter is measured live in Task 29.
+    // This is Node with a JIT: the budget in Caido's QuickJS interpreter is measured live.
     expect(rounds[0], per).toBeLessThan(150);
   });
 

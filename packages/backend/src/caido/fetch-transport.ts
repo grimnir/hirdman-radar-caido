@@ -29,7 +29,7 @@ type FetchOpts = RequestOpts & { redirect: "manual" };
 const REDIRECTED =
   "The answer came from an address other than the Server URL; it is not used";
 
-/** An abort, as Caido's fetch reports it: a DOMException that is no Error (spike 1c), or an Error named so. */
+/** An abort, as Caido's fetch reports it: a DOMException that is no Error, or an Error named so. */
 function isAbort(e: unknown): boolean {
   return (
     typeof e === "object" &&
@@ -77,7 +77,7 @@ async function exchange(
     controller.abort();
     throw new TransportError("too-large", TOO_LARGE_MESSAGE);
   }
-  // fetch hands the body over inflated (spike 1); this is the size that counts.
+  // fetch hands the body over inflated; this is the size that counts.
   const bytes = new Uint8Array(await r.arrayBuffer());
   if (bytes.length > MAX_BODY) {
     throw new TransportError("too-large", TOO_LARGE_MESSAGE);
@@ -87,8 +87,8 @@ async function exchange(
 }
 
 /**
- * Sends with fetch from caido:http: it checks the server's certificate and goes around Caido's upstream proxy
- * (spike 1), and it waits as long as its signal lets it (spike 1c), while Caido's send gives up after 30 s. The
+ * Sends with fetch from caido:http: it checks the server's certificate and goes around Caido's upstream proxy,
+ * and it waits as long as its signal lets it, while Caido's send gives up after 30 s. The
  * signal aborts at the requested time; the wait ends then even if the runtime ignores the signal. Redirects are not
  * followed: a 3xx comes back as the answer.
  */

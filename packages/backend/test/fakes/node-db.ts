@@ -26,7 +26,7 @@ interface NodeDbOptions {
   readonly path?: string;
   /** Throws this error from every exec or run whose SQL makes it return one: a disk that is full, a locked file. */
   readonly failWhen?: (sql: string) => Error | undefined;
-  /** Hands a SQL NULL back as an empty text, as Caido 0.60's sdk.meta.db does (Task 29a, live). */
+  /** Hands a SQL NULL back as an empty text, as Caido 0.60's sdk.meta.db does (measured live). */
   readonly nullAsEmpty?: boolean;
 }
 

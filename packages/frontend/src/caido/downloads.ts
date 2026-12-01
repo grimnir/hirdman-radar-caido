@@ -4,8 +4,8 @@ import type { FrontendSDK } from "@/types";
 type SaveRoute = "download" | "files";
 
 /**
- * The ways to save a file, in the order they are tried. Task 29 decides this order after trying a Blob download from a
- * plugin page in Caido Desktop: if the download does nothing there, put "files" first. Nothing else changes.
+ * The ways to save a file, in the order they are tried. A Blob download from a plugin page worked in Caido, so it stays
+ * first; if a Caido version stops saving that way, put "files" first. Nothing else changes.
  */
 const ORDER: readonly SaveRoute[] = ["download", "files"];
 

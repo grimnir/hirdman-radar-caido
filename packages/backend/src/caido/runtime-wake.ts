@@ -7,8 +7,8 @@ import type { BackendSDK } from "../types";
  * polls that scheduler with its own waker, which replaces the runtime driver's. Once that call has ended, a future that
  * becomes ready wakes the finished call, nothing polls it, and every timer and Caido call of the plugin stands still
  * until the next call from Caido. Only a newly spawned future wakes the driver directly, and setTimeout spawns one.
- * Seen live (task 29 F4): the event handler of the radar's own findings ended like that, so findings and job polls
- * stopped for minutes.
+ * Seen live: the event handler of the radar's own findings ended like that, so findings and job polls stopped for
+ * minutes. Reported upstream at https://github.com/caido/caido/issues/2311; this workaround can go once Caido fixes it.
  */
 export type Wake = () => void;
 

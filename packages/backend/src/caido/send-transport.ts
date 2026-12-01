@@ -27,12 +27,12 @@ interface SendSdk {
 }
 
 /**
- * Sends through Caido's own HTTP stack, so Caido's upstream proxy applies (spike 1). Nothing is saved to the
+ * Sends through Caido's own HTTP stack, so Caido's upstream proxy applies. Nothing is saved to the
  * project's history and no upstream plugin sees the request: another plugin could add cookies that the sent request
- * would not show (spike 2). Caido does not follow redirects here: a 3xx comes back as the answer.
+ * would not show. Caido does not follow redirects here: a 3xx comes back as the answer.
  *
- * Caido's own timeouts do not work (spike 1), so the wait ends at the requested time by a race with the clock; the
- * request itself is not stopped. Caido inflates gzip itself, drops Content-Encoding and sets Content-Length (spike 1).
+ * Caido's own timeouts do not work (measured on Caido 0.59 and 0.60), so the wait ends at the requested time by a race with the clock; the
+ * request itself is not stopped. Caido inflates gzip itself, drops Content-Encoding and sets Content-Length.
  */
 export function sendTransport(sdk: SendSdk, clock: Clock): LeafTransport {
   return {

@@ -9,7 +9,7 @@ import type { ProjectDto } from "shared";
  * - SETTINGS_TIP: Caido has no settings window; the link opens the settings on the plugin page.
  *
  * not ported: Burp's "TLS verification is off" warning beside the server line (ServerStatus.java:41, 90-94). In Caido the
- * default send path has no certificate check, which is the owner's chosen default (design decision 4), so a permanent
+ * default send path has no certificate check, which is the owner's chosen default, so a permanent
  * warning on every default install would carry no signal.
  */
 

@@ -20,7 +20,7 @@ interface RouterOptions {
 }
 
 /**
- * Picks the way for each request (design 6.2). With the direct setting on, everything goes through fetch and nothing
+ * Picks the way for each request. With the direct setting on, everything goes through fetch and nothing
  * through send. Otherwise everything goes through send except GET /api/v1/subdomains: send gives up waiting for the
  * answer's headers after 30 s and the server may search for 60 s, so the list goes through fetch, and once more
  * through send only when fetch failed before any answer headers came (refused, DNS, TLS). Once headers came, any

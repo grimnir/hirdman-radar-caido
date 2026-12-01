@@ -22,7 +22,7 @@ export function hostOf(url: string): string {
   return authority.replace(/:\d*$/, "");
 }
 
-/** The text of anything thrown; Caido may throw values that are no Error (spike 1c). */
+/** The text of anything thrown; Caido may throw values that are no Error. */
 function textOf(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "object" && e !== null && "message" in e) {
@@ -73,7 +73,7 @@ export function gotNoHeaders(e: unknown): boolean {
   return e instanceof TransportError && beforeHeaders.has(e);
 }
 
-/** Caido's send names its own cutoff "Timeout" in the error text (spike 1b, and the SDK's own words). */
+/** Caido's send names its own cutoff "Timeout" in the error text, as the SDK words it. */
 export function isCaidoTimeout(e: unknown): boolean {
   return /timeout/i.test(textOf(e));
 }
@@ -111,7 +111,7 @@ function hasNoBody(status: number): boolean {
 
 /**
  * An answer whose body is shorter than its Content-Length lost its end: Caido's send closes the connection on a pause
- * of 5 s in the body and reports success with what came (spike 1b). That is no answer, never a success. An encoded
+ * of 5 s in the body and reports success with what came. That is no answer, never a success. An encoded
  * body is skipped: fetch hands it over inflated and keeps the wire length.
  */
 export function checkComplete(

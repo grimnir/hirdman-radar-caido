@@ -43,7 +43,7 @@ export class HistoryMarks {
    * project: Caido reads and writes request ids in the current project only, so the project is asked right before the
    * read and again right before the write. A request the project no longer holds is left alone.
    *
-   * A small window remains (Task 29 note): a project switch between the second project check and the moment Caido
+   * A small window remains: a project switch between the second project check and the moment Caido
    * applies the write colours the request with the same id in the project just opened, as request ids repeat across
    * projects. Caido's API takes no project with the write, so the plugin cannot close it.
    */

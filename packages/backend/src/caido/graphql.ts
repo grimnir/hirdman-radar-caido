@@ -2,7 +2,7 @@ import type { GraphQLResponse, GraphQLSDK } from "caido:utils";
 import { normalize } from "core";
 
 // The shapes below were read from Caido 0.60.0's GraphQL schema (introspection of a local caido-cli): createRequest is
-// the mutation of spike 5; findings has a reporter filter that matches one reporter only, so the counts of other
+// the mutation that makes a request record; findings has a reporter filter that matches one reporter only, so the counts of other
 // reporters read every finding of the project, a page at a time.
 
 const CREATE_REQUEST =
@@ -68,7 +68,7 @@ function dataOf(r: GraphQLResponse<unknown>, what: string): unknown {
 
 /**
  * Makes the `GET /` record of a host in the current project and returns its request id. Nothing is sent: the record
- * is stored as a request from the plugin without a response (spike 5), and HTTP History does not show it by default.
+ * is stored as a request from the plugin without a response, and HTTP History does not show it by default.
  */
 export async function createRootRecord(
   gql: GraphQLSDK,

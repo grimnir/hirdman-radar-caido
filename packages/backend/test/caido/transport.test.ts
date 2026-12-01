@@ -24,11 +24,11 @@ import { type FetchInit, useFetch } from "../fakes/caido-http";
 import { FakeRequests } from "../fakes/fake-requests";
 
 // Ports Java BurpTransportTest where it applies, and RepeatedFailureTest for the once-per-kind log.
-// not ported: theCertificateIsVerifiedWhileTheSettingIsOn: Caido's send cannot check certificates (spike 1); the
+// not ported: theCertificateIsVerifiedWhileTheSettingIsOn: Caido's send cannot check certificates; the
 //   setting sends through fetch instead, see "subdomains go through fetch ...".
 // not ported: aRequestDroppedForCredentialsIsAlteredWhateverTheDropLooksLike, aFailureWithoutADropIsAnOrdinaryError,
 //   aDropElsewhereDoesNotSpoilAnAnswerThatCame: Burp's own HTTP handler (OwnRequests) dropped such requests; Caido
-//   calls no hook for a plugin's own requests (spike 4), so there is no drop to tell apart.
+//   calls no hook for a plugin's own requests, so there is no drop to tell apart.
 
 const SERVER = "https://scan.hirdman.pro";
 const META = `${SERVER}/api/v1/meta`;
@@ -273,7 +273,7 @@ describe("send transport", () => {
   });
 
   it("Caido's own 30 second cutoff is a timeout", async () => {
-    // Spike 1b: send rejects after 30 s with this text whatever its timeouts say.
+    // Caido's send rejects after 30 s with this text whatever its timeouts say.
     const s = sendSetup();
     s.requests.fail(
       new Error("Failed to send request: OperationFailed(Timeout)"),
@@ -381,7 +381,7 @@ describe("send transport", () => {
       "Caido added credentials to the radar request (Cookie). " +
       "Exclude the radar server from Caido's rules that change requests.";
     const s = sendSetup();
-    // Cut short, as after a 5 s pause in the body (spike 1b).
+    // Cut short, as after a 5 s pause in the body.
     s.requests.answer({ headers: { "Content-Length": ["2"] }, body: "", sent });
     // Too large.
     s.requests.answer({ body: new Uint8Array(MAX_BODY + 1), sent });
@@ -492,7 +492,7 @@ describe("send transport", () => {
   // The two tests below keep what is left of them with Caido's inputs.
 
   it("an answer Caido inflated is read as plain text", async () => {
-    // Caido's send inflates gzip itself, drops Content-Encoding and sets Content-Length (spike 1). Java's gzip
+    // Caido's send inflates gzip itself, drops Content-Encoding and sets Content-Length. Java's gzip
     // bytes themselves go through fetch in "a gzip answer is read and the headers are the server's".
     const s = sendSetup();
     const body = enc('{"name":"Яндекс Почта"}');
@@ -507,7 +507,7 @@ describe("send transport", () => {
   });
 
   it("a body over the cap is too large", async () => {
-    // Caido hands a bomb over inflated (spike 1), so the bytes over the cap are the inflated ones.
+    // Caido hands a bomb over inflated, so the bytes over the cap are the inflated ones.
     const s = sendSetup();
     s.requests.answer({ body: new Uint8Array(MAX_BODY + 1), sent: {} });
     await failsWith(s.transport.send(req()), "too-large");
@@ -545,7 +545,7 @@ describe("send transport", () => {
   });
 
   it("a body shorter than Content-Length is a failed answer", async () => {
-    // Spike 1b: a pause of 5 s in the body gives success with an empty body and the server's Content-Length.
+    // A pause of 5 s in the body gives success with an empty body and the server's Content-Length.
     const s = sendSetup();
     s.requests.answer({ headers: { "Content-Length": ["2"] }, body: "" });
     const e = await failsWith(s.transport.send(req()), "network");
@@ -777,7 +777,7 @@ describe("fetch transport", () => {
   });
 
   it("a refusal is no answer and an abort that was not the timer is a timeout", async () => {
-    // Caido rejects an aborted fetch with a DOMException that is no Error (spike 1c).
+    // Caido rejects an aborted fetch with a DOMException that is no Error.
     scriptFetch(refused, () =>
       Promise.reject(new DOMException("aborted", "AbortError")),
     );

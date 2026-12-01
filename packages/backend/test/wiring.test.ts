@@ -1465,7 +1465,7 @@ describe("backend wiring", () => {
 
   it("every call from Caido wakes its runtime once it has settled: API calls, findings, project changes, responses", async () => {
     // Caido's runtime stops polling the plugin's timers and database calls after a call into the plugin that
-    // ended without starting one (task 29 F4): the radar's own finding made the jobs and findings stand still.
+    // ended without starting one: the radar's own finding made the jobs and findings stand still.
     let wakes = 0;
     const w = await started({
       wake: () => {
