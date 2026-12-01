@@ -261,3 +261,26 @@ describe("FooterLine, RadarTabTest", () => {
     expect(w.find("#hr-private").attributes("disabled")).toBeDefined();
   });
 });
+
+describe("FooterLine version menu", () => {
+  it("takes the keyboard when it opens, so Escape closes it", async () => {
+    const fake = new FakeSdk();
+    const radar = useRadarState(fake.sdk, () =>
+      Date.parse("2026-11-30T12:00:00Z"),
+    );
+    await settle();
+    const w = mount(FooterLine, {
+      props: { radar },
+      attachTo: document.body,
+      global: { plugins: [[PrimeVue, { unstyled: true, pt: Classic }]] },
+    });
+    await w.find("[data-version]").trigger("contextmenu");
+    await settle();
+    const overlay = w.find("[data-version-menu]");
+    expect(overlay.exists()).toBe(true);
+    expect(document.activeElement).toBe(overlay.element);
+    await overlay.trigger("keydown", { key: "Escape" });
+    expect(w.find("[data-version-menu]").exists()).toBe(false);
+    w.unmount();
+  });
+});

@@ -2,7 +2,7 @@
 import { serverHost } from "core";
 import Button from "primevue/button";
 import Checkbox from "primevue/checkbox";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import { copyDiagnostics } from "@/state/export";
 import type { Radar } from "@/state/radar-state";
@@ -27,6 +27,13 @@ const SITE_LINK =
 
 /** Where the version's right-click menu is open, if it is: its one item copies the diagnostics. */
 const versionMenu = ref<{ x: number; y: number }>();
+const versionOverlay = ref<HTMLElement>();
+// The overlay takes the keyboard when the menu opens: a key press reaches only the focused element's ancestors.
+watch(versionMenu, async (open) => {
+  if (open === undefined) return;
+  await nextTick();
+  versionOverlay.value?.focus();
+});
 function copy(): void {
   versionMenu.value = undefined;
   void copyDiagnostics(radar);
@@ -125,7 +132,10 @@ const isPrivate = computed({
     </div>
     <div
       v-if="versionMenu !== undefined"
-      class="fixed inset-0 z-30"
+      ref="versionOverlay"
+      data-version-menu
+      tabindex="-1"
+      class="fixed inset-0 z-30 outline-none"
       @click="versionMenu = undefined"
       @contextmenu.prevent="versionMenu = undefined"
       @keydown.esc="versionMenu = undefined"
