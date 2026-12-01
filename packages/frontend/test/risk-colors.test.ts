@@ -136,6 +136,10 @@ describe("a fresh breach on a light and a dark table", () => {
     risk: "NONE",
     sort: {},
   } as unknown as RowView;
+  const rgbOf = (text: string | undefined): Rgb => {
+    const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(String(text));
+    return { r: Number(m?.[1]), g: Number(m?.[2]), b: Number(m?.[3]) };
+  };
   const bgOf = (b: Rgb): Rgb => {
     const look = cellLook(fresh, "Latest breach", "ALL", b);
     const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(String(look.background));
@@ -147,12 +151,46 @@ describe("a fresh breach on a light and a dark table", () => {
     const washed = bgOf(cream);
     expect(isDark(washed)).toBe(false);
     expect(contrast(washed, cream)).toBeLessThan(1.3);
-    // The cell keeps the theme's text colour here; a dark one reads on the light wash.
+    // The theme's text colour is not known here: the cell gets an explicit dark one that reads on the wash.
     const look = cellLook(fresh, "Latest breach", "ALL", cream);
-    expect(look.color).toBeUndefined();
-    expect(contrast(rgb(0x222222), washed)).toBeGreaterThanOrEqual(
+    expect(look.color).toBeDefined();
+    expect(contrast(rgbOf(look.color), washed)).toBeGreaterThanOrEqual(
       MIN_CONTRAST,
     );
+  });
+
+  it("a muted grey theme text that does not reach AA on the wash is replaced, a readable one is kept", () => {
+    // The wash of the light theme in Caido 0.60 and the inherited muted grey, about 4.2:1 on it.
+    const wash = { r: 238, g: 215, b: 196 };
+    const grey = { r: 120, g: 108, b: 98 };
+    expect(contrast(grey, wash)).toBeLessThan(MIN_CONTRAST);
+    // A background whose MEDIUM wash is that colour is the cream of the light theme.
+    const cream = rgb(0xfdf4ee);
+    const washed = bgOf(cream);
+    const weak = { r: 150, g: 145, b: 140 };
+    expect(contrast(weak, washed)).toBeLessThan(MIN_CONTRAST);
+    const fixed = cellLook(fresh, "Latest breach", "ALL", cream, weak);
+    expect(contrast(rgbOf(fixed.color), washed)).toBeGreaterThanOrEqual(
+      MIN_CONTRAST,
+    );
+    const strong = rgb(0x333333);
+    expect(
+      cellLook(fresh, "Latest breach", "ALL", cream, strong).color,
+    ).toBeUndefined();
+  });
+
+  it("the dark theme keeps its light text and gets an explicit one only when that does not read", () => {
+    expect(
+      cellLook(fresh, "Latest breach", "ALL", DARK_BG, rgb(0xe0e0e0)).color,
+    ).toBeUndefined();
+    const look = cellLook(
+      fresh,
+      "Latest breach",
+      "ALL",
+      DARK_BG,
+      rgb(0x444444),
+    );
+    expect(look.color).toBeDefined();
   });
 
   it("a risk word on the light table is the light theme red and reads on it", () => {

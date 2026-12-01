@@ -124,16 +124,26 @@ export function cellLook(
   c: ColumnId,
   show: ShowFilter,
   background: Rgb | undefined,
+  inherited?: Rgb,
 ): CellLook {
   const fresh = c === "Latest breach" && freshBreach(v, show);
   const bg =
     fresh && background !== undefined ? wash(background, "MEDIUM") : background;
-  const text = readable(riskText(colorRisk(v, c), isDark(bg)), undefined, bg);
+  let text = readable(riskText(colorRisk(v, c), isDark(bg)), undefined, bg);
+  // A washed cell without a risk colour takes the theme's text colour, which can be a muted grey that does not read
+  // on the wash: then, or when that colour is not known, the text is near-black or near-white.
+  if (text === undefined && fresh && bg !== undefined) {
+    if (readable(inherited, undefined, bg) === undefined)
+      text = isDark(bg) ? NEAR_WHITE : NEAR_BLACK;
+  }
   return {
     ...(text === undefined ? {} : { color: css(text) }),
     ...(fresh ? { background: bg === undefined ? UNKNOWN_WASH : css(bg) } : {}),
   };
 }
+
+const NEAR_BLACK: Rgb = { r: 34, g: 34, b: 34 };
+const NEAR_WHITE: Rgb = { r: 238, g: 238, b: 238 };
 
 /** The table's background while it cannot be read: Caido's dark theme, which is its default. */
 export const FALLBACK_BACKGROUND: Rgb = { r: 33, g: 33, b: 36 };

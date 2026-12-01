@@ -48,7 +48,7 @@ import {
   type SortKey,
   sortRows,
 } from "./results-view";
-import { backgroundOf, type Rgb } from "./risk-colors";
+import { backgroundOf, parseColor, type Rgb } from "./risk-colors";
 import RowMenu from "./RowMenu.vue";
 import SummaryLine from "./SummaryLine.vue";
 
@@ -335,7 +335,19 @@ const readBackground = (): void => {
   // The same colour keeps the old object, so the cells are not drawn again for nothing.
   if (next.r !== now.r || next.g !== now.g || next.b !== now.b)
     background.value = next;
+  // The text colour the cells inherit, read from a body cell once it is drawn.
+  void nextTick(() => {
+    const cell = tableBox.value?.querySelector("td") ?? root.value;
+    const c =
+      cell instanceof Element
+        ? parseColor(getComputedStyle(cell).color)
+        : undefined;
+    const was = inherited.value;
+    if (c?.r !== was?.r || c?.g !== was?.g || c?.b !== was?.b)
+      inherited.value = c;
+  });
 };
+const inherited = ref<Rgb | undefined>();
 
 // The Host column is as wide as its longest name; the other columns as wide as their usual value.
 const hostFit = new NameColumn();
@@ -389,7 +401,7 @@ const columnStyle = (c: (typeof COLUMNS)[number]): Record<string, string> => {
 const shownLook = (v: RowView, c: (typeof COLUMNS)[number]) =>
   selectedHosts.value.has(v.host)
     ? {}
-    : cellLook(v, c, s.show, background.value);
+    : cellLook(v, c, s.show, background.value, inherited.value);
 
 const searchTipText = computed(() => {
   const e = query.value.error;
