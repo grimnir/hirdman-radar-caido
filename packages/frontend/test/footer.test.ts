@@ -192,7 +192,7 @@ describe("FooterLine, RadarTabTest", () => {
       });
     const { w } = await footer(fake);
     const box = () => w.find<HTMLInputElement>("#hr-private").element;
-    // Another part of Caido ticks it (Task 26's command): the backend tells the page.
+    // Another part of Caido ticks it (a command): the backend tells the page.
     off = true;
     fake.emit("radar:project", project({ private: true }));
     fake.emit("radar:meta", meta(OFF_FOR_PROJECT));

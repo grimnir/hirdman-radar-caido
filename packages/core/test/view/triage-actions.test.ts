@@ -107,6 +107,6 @@ describe("triage actions", () => {
     expect(f2Applies("Triage")).toBe(true);
   });
 
-  // not ported: theFormHoldsTheStatusesAndCapsTheNoteAtFiveHundredCharacters: the Swing form of TriageDialog (Task 25);
+  // not ported: theFormHoldsTheStatusesAndCapsTheNoteAtFiveHundredCharacters: the Swing form of TriageDialog;
   // the 500 character cap of the note is MAX_NOTE and is covered by the triage model tests.
 });

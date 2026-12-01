@@ -383,7 +383,7 @@ describe("TrafficWatcher", () => {
   // backend/test/caido/traffic-hook.test.ts, which also says why aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce
   // and aRequestThatCannotBeReadStillPassesAndIsLoggedOnce are not ported.
   // not ported: aRadarCall*, onlyTheRadarsOwnCallsToItsServerAreDropped, theServerUrlOfTheMomentDecides*, anIpv6ServerUrl*,
-  // theOwnRequestsThatAreDroppedAreNotReported, theHeadersTheClientSendsNeverMakeItsOwnCallDropped (OwnRequests plumbing of Task 17;
+  // theOwnRequestsThatAreDroppedAreNotReported, theHeadersTheClientSendsNeverMakeItsOwnCallDropped (OwnRequests plumbing;
   // its credential rule is classifyAddedHeaders, tested in credential-headers.test.ts)
   // not ported: responsesAreLookedAtExceptTheRadarsOwnAndPassUnchanged, requestsPassUnchanged, startAndCloseRunTheTimer,
   // aWatcherClosedBeforeItStartedNeverStarts (HttpHandler return values and the shared Burp timer; the batcher's own timer is on the Clock)

@@ -90,7 +90,7 @@ describe("server status", () => {
   });
 
   // not ported: aBappInstallIsToldToUpdateInTheBappStore, aJarInstallKeepsTheReleaseLink, aNewerReleaseLinkOpensItsPage:
-  // Caido updates plugins from its store (design 2)
+  // Caido updates plugins from its store
 
   it("unreachableServerOffersTryAgain", async () => {
     const r = new Rig();
@@ -239,7 +239,7 @@ describe("server status", () => {
     expect(r.text).toBe(`Server: other.example. ${LIMITS_LINE}`);
   });
 
-  // not ported: tlsVerificationTurnedOffIsShown: the plugin sends through Caido and has no TLS setting (design 2)
+  // not ported: tlsVerificationTurnedOffIsShown: the plugin sends through Caido and has no TLS setting
 
   it("metaFromAJobUpdatesTheLine", () => {
     const r = new Rig();
@@ -314,7 +314,7 @@ describe("server status", () => {
   });
 
   // not ported: theServerLineKeepsItsFullTextInATip, serverTextIsNeverReadAsHtml: widget properties of the Swing
-  // label; the frontend shows the text as text (Task 22).
+  // label; the frontend shows the text as text.
 
   it("limitsNowAsksAfreshAndIsNullWhenUnknown", async () => {
     const r = new Rig();

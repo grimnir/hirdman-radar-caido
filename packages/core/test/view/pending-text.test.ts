@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { pendingText } from "../../src/index";
 
-// New for Caido (design 6.3): findings of a job whose project is not open wait, and the jobs strip says so.
+// New for Caido: findings of a job whose project is not open wait, and the jobs strip says so.
 
 describe("pending findings text", () => {
   it("names the count and the project the findings wait for", () => {

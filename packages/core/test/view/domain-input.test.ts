@@ -7,7 +7,7 @@ import {
   PRIVATE_HINT,
 } from "../../src/index";
 
-// Ports the input parts of Java RadarTabTest; the hint line under the field is the page's (Task 22).
+// Ports the input parts of Java RadarTabTest; the hint line under the field is the page's.
 
 describe("domain field input", () => {
   it("anAddressOrJunkInTheDomainFieldQueuesNothingAndSaysWhyUnderIt", () => {

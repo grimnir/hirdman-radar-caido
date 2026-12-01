@@ -12,7 +12,7 @@ import {
 
 // Ports the parts of Java RestCheckTest that the backend needs for "Check the N most important": the order of the hosts
 // not checked yet and how many the hour allows. The line, the question and the text of the button are the page's
-// (Task 24): onlyForADomainThatWasCheckedAndHasFoundSubdomains, theQuestionSaysHowLongTheHourlyLimitMakesIt and
+// The text parts of onlyForADomainThatWasCheckedAndHasFoundSubdomains, theQuestionSaysHowLongTheHourlyLimitMakesIt and
 // theTextNamesTheCount are left to it.
 
 function limits(

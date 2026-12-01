@@ -151,7 +151,7 @@ describe("format golden files", () => {
     expect(store.card(DOMAIN), "0.2 saved no card").toBeUndefined();
     expect(store.history(DOMAIN).entries, "0.2 saved no history").toEqual([]);
     // not ported: the move of the Burp project keys (hirdman.radar.domain.* to hirdman.radar.v3.domain.*), ProjectStore
-    // plumbing that Task 16 replaces with the SQLite row codec.
+    // plumbing that the SQLite store replaces with the SQLite row codec.
   });
 
   it("projectBlockWrittenBy010LoadsWithEveryRow", () => {

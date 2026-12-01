@@ -690,7 +690,7 @@ describe("results json", () => {
   });
 });
 
-// Not from Burp: the single-row codec the SQLite store of Task 16 keeps per row.
+// Not from Burp: the single-row codec the SQLite store keeps per row.
 describe("single rows", () => {
   it("everyRowOfTheSampleRoundTripsOnItsOwn", () => {
     for (const r of sample().all()) {

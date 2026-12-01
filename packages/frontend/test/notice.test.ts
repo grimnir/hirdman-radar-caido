@@ -50,7 +50,7 @@ describe("first-run notice", () => {
   });
 
   it("openSettingsLinksSitNextToTheTextsThatNameTheSettingsPath", async () => {
-    // The notice's part; the out-of-scope hint comes with the results table (Task 23).
+    // The notice's part; the out-of-scope hint comes with the results table.
     const { radar, w } = await page(new FakeSdk());
     const link = w.find("[data-notice-settings]");
     expect(link.text()).toBe("Open settings");

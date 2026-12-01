@@ -27,7 +27,7 @@ describe("server line", () => {
 
   // not ported: olderPluginIsTold, aNewerReleaseIsOfferedQuietly, aBappInstallIsSentToTheBappStoreNotToTheJar,
   // aJarInstallKeepsTheReleaseLinkAndSaysHowToMoveToBapp, serverVersionTextIsOneShortLine:
-  // Caido updates plugins from its store (design 2)
+  // Caido updates plugins from its store
   it("theUpdateFieldsOfTheServerAreIgnored", () => {
     const m = metaOf({
       min: "99.0.0",

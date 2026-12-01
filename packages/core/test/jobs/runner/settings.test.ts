@@ -22,7 +22,7 @@ it("settings that cannot be read fail the job instead of the worker", async () =
   expect(t.errors[0]).toContain("settings gone");
 });
 
-// not ported: runOptionsComeFromTheSettings - RunOptions is a plain record the backend fills from its settings (Task 18).
+// not ported: runOptionsComeFromTheSettings - RunOptions is a plain record the backend fills from its settings.
 
 it("invalid server url fails", async () => {
   const t = new Harness();

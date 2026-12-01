@@ -12,7 +12,7 @@ import {
   RISKS,
 } from "../../src/index";
 
-// not ported: colours, Task 13 (RiskColorsTest: riskColorsMeetContrastOnEveryRow, colorsAreTheSpecOnes,
+// not ported: colours (RiskColorsTest: riskColorsMeetContrastOnEveryRow, colorsAreTheSpecOnes,
 // contrastIsTheWcagRatio, darkMeansADimBackground, readableFallsBackWhenFaint, aWashKeepsTextReadableOnBothThemes)
 
 it("risks are ordered lowest first", () => {

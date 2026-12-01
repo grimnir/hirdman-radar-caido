@@ -28,7 +28,7 @@ describe("package sources", () => {
     const offenders: string[] = [];
     for (const f of files) {
       readFileSync(f, "utf8")
-        .split("\n")
+        .split(/\r?\n/)
         .forEach((line, i) => {
           const m = INVISIBLE.exec(line.replaceAll("\t", " "));
           if (m !== null) {

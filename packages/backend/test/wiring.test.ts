@@ -34,16 +34,16 @@ import { FakeSdk, type Gate, gate, json, START } from "./fakes/fake-sdk";
 import { FakeTrafficSdk } from "./fakes/fake-traffic-sdk";
 import { NodeDb } from "./fakes/node-db";
 
-// Ports the cases of Java HirdmanRadarWiringTest that are not Burp plumbing, and pins the wiring of Task 21.
+// Ports the cases of Java HirdmanRadarWiringTest that are not Burp plumbing, and pins the wiring of the backend services.
 // not ported: professionalRegistersEveryPartAndThePassiveCheck: Burp's registrations; "every RadarApi method is wired" checks the RPC.
 // not ported: communityLeavesOutTheScannerAndIssues: Caido has no editions.
 // not ported: theLoginPageViewerMakesBurpsReadOnlyEditorsOnceInEveryEdition: Swing editors; the page shows loginExchange.
 // not ported: oneSchedulerThreadServesEveryTimerAndEndsWithUnload: threads; the one /meta scheduler has its own test.
 // not ported: afterUnloadNoThreadOfThePluginIsLeft: QuickJS has no threads of the plugin's own.
-// not ported: theMenuBarMenuAndTheHotkeysComeAndGoWithThePluginInEveryEdition: Burp's menu bar; Caido's commands are Task 26.
+// not ported: theMenuBarMenuAndTheHotkeysComeAndGoWithThePluginInEveryEdition: Burp's menu bar; Caido's commands are the frontend's.
 // not ported: theFirstCopyClaimsTheProjectUntilUnload: Caido loads one copy of a plugin id.
 // not ported: aSecondCopyWarnsAndLeavesTrafficChecksAndAutomaticIssuesToTheFirst: Caido loads one copy of a plugin id.
-// not ported: aBackedOffCopyReadsNoResponsesButStillDropsCredentialedRadarCalls: no second copy; credentials are the guard's (Task 17).
+// not ported: aBackedOffCopyReadsNoResponsesButStillDropsCredentialedRadarCalls: no second copy; credentials are the guard's.
 // not ported: aLoadThatFailsGivesTheProjectBack: no copy claim to give back.
 // not ported: onlyProfessionalHasTheScanner: Caido has no editions.
 // not ported: HirdmanRadarTest.theExtensionNameSaysWhatItDoes: the plugin's name is in caido.config.ts.

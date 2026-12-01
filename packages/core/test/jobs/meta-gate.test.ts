@@ -96,7 +96,7 @@ it("stops sending when api_version is not 1", () => {
 });
 
 it("ignores min_plugin_version", () => {
-  // not ported: Caido updates plugins from its store (design 2); the plugin-version gate and the update notice are gone.
+  // not ported: Caido updates plugins from its store; the plugin-version gate and the update notice are gone.
   const g = new MetaGate();
   expect(
     g.apiVersionProblem({

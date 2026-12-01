@@ -9,7 +9,7 @@ import {
 
 // Ports the plan of Java ScopeCheckTest: which in-scope hosts "Check in-scope hosts" sends, which it skips as checked in
 // the last day and how many internal names it never sends. The question and the "nothing to check" line are the
-// page's (Task 26): the text parts of internalNamesAreCountedAndNotSent, theQuestionGivesTheCountsAndWhatTheHourAllows
+// page's: the text parts of internalNamesAreCountedAndNotSent, theQuestionGivesTheCountsAndWhatTheHourAllows
 // and nothingToCheckSaysWhy are left to it.
 
 const NOW = Date.parse("2026-11-17T12:00:00Z");

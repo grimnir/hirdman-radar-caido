@@ -1186,7 +1186,7 @@ describe("fetch transport on a real socket", () => {
 describe("repeated failure log", () => {
   // Ports Java RepeatedFailureTest as far as a log without a clock goes: each kind of note once.
   // not ported: whileItLastsOneLineEveryTenMinutes, aRecoveryIsOneLineAndTheNextFailureStartsAfresh: the repeat and
-  //   the recovery line need a clock and a success signal; the save scheduler has them and tests them (Task 16).
+  //   the recovery line need a clock and a success signal; the save scheduler has them and tests them.
 
   // not ported: the stack part of theFirstFailureIsLoggedWithItsStack: the log takes text only, so there is no
   //   cause and no stack to keep.
