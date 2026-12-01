@@ -37,7 +37,14 @@ import {
 } from "../src/texts";
 import RadarPage from "../src/views/RadarPage.vue";
 
-import { FakeSdk, project, row, settle, snapshot } from "./fakes/fake-sdk";
+import {
+  FakeSdk,
+  project,
+  PROJECT_A,
+  row,
+  settle,
+  snapshot,
+} from "./fakes/fake-sdk";
 import { fakeLayout } from "./fakes/layout";
 
 // Ports of the cases of Java RadarMenuTest, RadarHotKeysTest, RadarEditorTest and ScopeCheckButtonTest that apply in
@@ -580,6 +587,27 @@ describe("the scope follows Caido", () => {
     fake.changeProject(undefined);
     await settle();
     expect(fake.argsOf("setScope")).toHaveLength(before);
+  });
+
+  it("with no project open nothing is sent at start or on a scope change, and the project that opens gets the scope once", async () => {
+    const fake = new FakeSdk();
+    fake.scope = { id: "scope-1" };
+    await setup([], { project: project({ projectId: undefined }) }, fake);
+    fake.changeScope("scope-2");
+    await settle();
+    expect(fake.argsOf("setScope")).toEqual([]);
+    expect(fake.toasts).toEqual([]);
+    fake.handlers.snapshot = () => snapshot();
+    fake.changeProject(PROJECT_A);
+    await settle();
+    expect(fake.argsOf("setScope")).toEqual([["scope-2"]]);
+  });
+
+  it("a project the first snapshot shows gets the scope once, even when it arrives after the start", async () => {
+    const fake = new FakeSdk();
+    fake.scope = { id: "scope-1" };
+    await setup([], {}, fake);
+    expect(fake.argsOf("setScope")).toEqual([["scope-1"]]);
   });
 
   it("a refused setScope is told in a toast, and the plugin never sets Caido's scope", async () => {
